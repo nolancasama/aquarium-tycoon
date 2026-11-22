@@ -50,7 +50,7 @@ export function releaseCoastCamera() {
 }
 
 /** A bounded move outside the window coping and above the lower floor. */
-export function coastCameraTick(aspect: number, dt: number) {
+export function coastCameraTick(aspect: number, dt: number, arrival = false) {
   const g = getGame();
   const penguinView = g.coastView === "penguins" || (g.coastView === "all" && COAST_HABITATS_SHOWN.length === 1 && COAST_HABITATS_SHOWN[0] === "penguins");
   if (!inCoast(g) || g.coastRevealing || !penguinView) { releaseCoastCamera(); return; }
@@ -61,9 +61,9 @@ export function coastCameraTick(aspect: number, dt: number) {
   const key = `${g.coastView}:${g.coastUnderwater}:${frame ?? ""}:${aspect}:${reviewShot ? JSON.stringify(reviewShot) : ""}`;
   const points = questionFrame ? [...coastRt.animals.values()].filter((a) => a.habitat === "penguins" && (questionFrame?.kind === "count" || a.m.area === "water")).map((a) => ({ x: EXHIBITS.penguins.x + a.m.x, y: a.m.y, z: EXHIBITS.penguins.z + a.m.z })) : [];
   const target = reviewShot ?? coastExhibitShot(g.coastView, aspect, g.coastUnderwater, frame, points);
-  if (cameraKey !== key) {
+  if (arrival || cameraKey !== key) {
     Object.assign(cameraFrom.pos, rt.camera.pos); Object.assign(cameraFrom.target, rt.camera.target);
-    cameraElapsed = 0;
+    cameraElapsed = arrival ? COAST_VIEW_SECONDS : 0;
     cameraKey = key;
   }
   cameraElapsed = Math.min(COAST_VIEW_SECONDS, cameraElapsed + dt);

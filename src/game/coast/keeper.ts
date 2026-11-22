@@ -3,6 +3,7 @@ import { tankAt, type Model } from "../logic/model";
 import { HABITAT_PAD } from "../logic/coast";
 import type { Vec3 } from "../types";
 import { landLegClear, stationLandRoute, type Mover, type MoveCtx } from "./motion";
+import type { KeeperCorridor } from "./corridor";
 
 export type KeeperPhase = "idle" | "doorOpening" | "walkOut" | "tip" | "watch" | "walkBack" | "doorClosing";
 export type KeeperCare = "feed" | "clean";
@@ -88,9 +89,17 @@ export function hoseGroundPath(w: Pick<CleanWorker, "x" | "z" | "heading" | "via
 /** Land-shelf bodies of the upper team for the current photograph (penguins walk round them). */
 export const CREW_RADIUS = 0.7;
 export const KEEPER_CLEARANCE = 1.05;
+/** Maximum grace spent waiting for birds before choosing a close working spot. */
+export const KEEPER_LEG_WAIT_BUDGET = 4.5;
+export const KEEPER_LEG_WAIT_CAP = 6;
+export const KEEPER_DETOUR_AFTER = 3;
+export const KEEPER_CONTACT_GAP = 0.35;
+export const KEEPER_REROUTE_BACKOFF = 0.75;
 export const keeperRt = {
   feed: { phase: "idle" as KeeperPhase, elapsed: 0, x: door.x, z: door.z, heading: 0, door: 0, tip: 0, walking: false,
-    route: [] as Vec3[], leg: 0, blocked: 0, targetX: 0, targetZ: 0, slot: -1, mealStarted: false, pileStarted: false },
+    route: [] as Vec3[], leg: 0, blocked: 0, legWait: 0, totalWait: 0, reroutes: 0, rerouteAttempts: 0, retryIn: 0, rejected: new Set<string>(),
+    corridor: { active: false, points: [], leg: 0, x: door.x, z: door.z } as KeeperCorridor,
+    targetX: 0, targetZ: 0, slot: -1, mealStarted: false, pileStarted: false },
   clean: { phase: "idle" as "idle" | "montage", elapsed: 0, frame: 0, startClean: 100 },
   /** A bought penguin coming out through the staff door (runtime presentation; see coastRuntime). */
   arrival: { phase: "idle" as "idle" | "doorOpening" | "walkOut" | "doorClosing", elapsed: 0, door: 0, id: null as string | null }
@@ -128,7 +137,8 @@ export function startKeeperFeed(model: Model): boolean {
   const target = station ? { x: station.x, z: station.z - 1.25 } : { x: 0, z: -2.3 };
   const route = stationLandRoute(ex, door, target, items, 0.7);
   if (!route) return false; // No broken path, including after unusual item placement.
-  f.route = route; f.leg = 0; f.blocked = 0;
+  reserveRoute(route);
+  f.blocked = 0; f.legWait = 0; f.totalWait = 0; f.reroutes = 0; f.rerouteAttempts = 0; f.retryIn = 0; f.rejected.clear(); f.corridor.forced = false;
   f.targetX = station ? station.x : target.x; f.targetZ = station ? station.z : target.z + 0.65;
   f.slot = feeder?.slot ?? -1; f.mealStarted = false; f.pileStarted = false;
   f.x = door.x; f.z = door.z; f.heading = 0; f.door = 0; f.tip = 0; f.walking = false;
@@ -185,6 +195,13 @@ export function stepArrival(dt: number, bird: "inside" | "clear" | "gone"): bool
 
 function phase(p: KeeperPhase) { keeperRt.feed.phase = p; keeperRt.feed.elapsed = 0; keeperRt.feed.walking = false; }
 
+function reserveRoute(route: Vec3[]) {
+  const f = keeperRt.feed;
+  f.route = route; f.leg = 0;
+  f.corridor.points = [{ x: f.x, z: f.z }, ...route];
+  f.corridor.active = true; f.corridor.leg = 0; f.corridor.x = f.x; f.corridor.z = f.z;
+}
+
 /** Swept body clearance, shared by staff and penguin travel; no temporary vectors. */
 export function keeperSegmentClear(ax: number, az: number, bx: number, bz: number, x: number, z: number, gap = KEEPER_CLEARANCE) {
   const dx = bx - ax, dz = bz - az;
@@ -197,19 +214,43 @@ export function keeperSegmentClear(ax: number, az: number, bx: number, bz: numbe
 function walk(dt: number, peers: readonly Mover[]) {
   const f = keeperRt.feed, to = f.route[f.leg];
   if (!to) return true;
-  const dx = to.x - f.x, dz = to.z - f.z, distance = Math.hypot(dx, dz), step = Math.min(distance, dt * 1.15);
+  const dx = to.x - f.x, dz = to.z - f.z, distance = Math.hypot(dx, dz);
+  const nearBird = peers.some((m) => Math.abs(m.y - ex.land.y) < 0.85 && Math.hypot(m.x - f.x, m.z - f.z) < KEEPER_CLEARANCE + 0.8);
+  const step = Math.min(distance, dt * (f.corridor.forced && nearBird ? 0.3 : 1.15));
   next.x = f.x + dx / (distance || 1) * step; next.z = f.z + dz / (distance || 1) * step;
   let clear = landLegClear(ex, f, next, items, 0.7);
-  for (const m of peers) if (Math.abs(m.y - ex.land.y) < 0.85 && !keeperSegmentClear(f.x, f.z, next.x, next.z, m.x, m.z)) { clear = false; break; }
+  for (const m of peers) if (Math.abs(m.y - ex.land.y) < 0.85 && !keeperSegmentClear(f.x, f.z, next.x, next.z, m.x, m.z, f.corridor.forced ? 0.5 : KEEPER_CLEARANCE)) { clear = false; break; }
   if (!clear) {
-    f.walking = false; f.blocked += dt;
-    if (f.blocked >= 1.5) {
-      // Exceptional obstruction: rebuild the graph around current birds. Not a frame allocation.
-      const obstacles = placedItemsForRoute(peers);
-      const goal = f.route[f.route.length - 1];
-      const route = stationLandRoute(ex, f, goal, obstacles, 0.7);
-      if (route) { f.route = route; f.leg = 0; }
-      f.blocked = 0;
+    f.walking = false; f.blocked += dt; f.legWait += dt; f.totalWait += dt;
+    f.retryIn = Math.max(0, f.retryIn - dt);
+    if (f.corridor.forced && f.legWait >= KEEPER_LEG_WAIT_CAP + KEEPER_DETOUR_AFTER && step > 0) {
+      let nearest = Infinity, side = 1;
+      for (const m of peers) if (Math.abs(m.y - ex.land.y) < 0.85 &&
+        !keeperSegmentClear(f.x, f.z, next.x, next.z, m.x, m.z, 0.5)) {
+        const d = Math.hypot(m.x - f.x, m.z - f.z);
+        if (d < nearest) { nearest = d; side = dx * (m.z - f.z) - dz * (m.x - f.x) >= 0 ? -1 : 1; }
+      }
+      for (let pass = 0; pass < 2; pass++) for (let i = 0; i < 6; i++) {
+        const angle = side * (i % 2 === 0 ? 1 : -1) * (Math.floor(i / 2) + 1) * Math.PI / 6;
+        const cos = Math.cos(angle), sin = Math.sin(angle);
+        next.x = f.x + (dx * cos - dz * sin) / distance * step;
+        next.z = f.z + (dx * sin + dz * cos) / distance * step;
+        if (!landLegClear(ex, f, next, items, 0.7)) continue;
+        let safe = true;
+        for (const m of peers) if (Math.abs(m.y - ex.land.y) < 0.85 &&
+          !keeperSegmentClear(f.x, f.z, next.x, next.z, m.x, m.z, pass === 0 ? 0.5 : KEEPER_CONTACT_GAP)) { safe = false; break; }
+        if (!safe) continue;
+        f.heading = Math.atan2(next.x - f.x, next.z - f.z);
+        f.x = next.x; f.z = next.z; f.walking = true; f.blocked = 0;
+        f.corridor.x = f.x; f.corridor.z = f.z;
+        return false;
+      }
+    }
+    if (f.legWait >= KEEPER_LEG_WAIT_CAP && !f.corridor.forced) {
+      f.corridor.forced = true;
+    } else if (!f.corridor.forced && f.retryIn <= 1e-8 && (f.blocked >= 1.5 || f.legWait >= KEEPER_LEG_WAIT_BUDGET)) {
+      reroute(peers, f.legWait >= KEEPER_LEG_WAIT_BUDGET - 1e-6);
+      f.retryIn = KEEPER_REROUTE_BACKOFF;
     }
     return false;
   }
@@ -217,14 +258,29 @@ function walk(dt: number, peers: readonly Mover[]) {
   if (distance > 1e-5) f.heading = Math.atan2(dx, dz);
   f.x = next.x; f.z = next.z;
   if (distance <= step + 1e-6) f.leg++;
+  f.corridor.x = f.x; f.corridor.z = f.z; f.corridor.leg = f.leg;
   return f.leg === f.route.length;
 }
-function placedItemsForRoute(peers: readonly Mover[]) {
-  const obstacles = items.slice();
-  for (const m of peers) if (Math.abs(m.y - ex.land.y) < 0.85 && Math.hypot(m.x - keeperRt.feed.x, m.z - keeperRt.feed.z) > KEEPER_CLEARANCE) {
-    obstacles.push({ x: m.x, z: m.z, r: KEEPER_CLEARANCE - 0.7 * 0.45 });
+const routeKey = (route: readonly Vec3[]) => route.map((q) => `${q.x.toFixed(2)},${q.z.toFixed(2)}`).join(";");
+function reroute(peers: readonly Mover[], closeApproach: boolean) {
+  const f = keeperRt.feed, goal = f.route[f.route.length - 1];
+  f.rerouteAttempts++;
+  f.rejected.add(routeKey(f.route.slice(f.leg)));
+  const bodies = peers.filter((m) => Math.abs(m.y - ex.land.y) < 0.85).map((m) => ({ x: m.x, z: m.z, r: KEEPER_CLEARANCE + 0.02 }));
+  // Once the leg's grace is exhausted, an occupied exact work point must not
+  // keep selecting an impossible route. Serve from a reachable nearby point.
+  const goals = [goal];
+  if (closeApproach && f.phase === "walkOut") for (const r of [0.55, 0.85, 1.15]) for (let i = 0; i < 8; i++) {
+    const a = i * Math.PI / 4, q = { x: goal.x + Math.sin(a) * r, z: goal.z + Math.cos(a) * r, y: ex.land.y };
+    if (Math.hypot(q.x - f.targetX, q.z - f.targetZ) >= 1) goals.push(q);
   }
-  return obstacles;
+  for (const to of goals) {
+    const route = stationLandRoute(ex, f, to, items, 0.7, bodies);
+    if (route && !f.rejected.has(routeKey(route))) {
+      reserveRoute(route); f.reroutes++;
+      return;
+    }
+  }
 }
 
 /** Runtime only. Every motion segment is tested, including the return to the threshold. */
@@ -244,7 +300,12 @@ export function stepKeepers(_model: Model, dt: number, peers: readonly Mover[] =
       if (f.door === 1) phase("walkOut");
       break;
     case "walkOut":
-      if (walk(dt, peers)) { phase("tip"); pending.feed = !delivered.feed; }
+      if (walk(dt, peers)) {
+        // Reserve the turn and the first metres of departure during serving too.
+        const route = stationLandRoute(ex, f, door, items, 0.7);
+        if (route) reserveRoute(route);
+        phase("tip"); pending.feed = !delivered.feed;
+      }
       break;
     case "tip":
       f.heading = Math.atan2(f.targetX - f.x, f.targetZ - f.z);
@@ -255,11 +316,11 @@ export function stepKeepers(_model: Model, dt: number, peers: readonly Mover[] =
       f.tip = 0;
       if (f.elapsed >= 1.6) {
         const route = stationLandRoute(ex, f, door, items, 0.7);
-        if (route) { f.route = route; f.leg = 0; phase("walkBack"); }
+        if (route) { reserveRoute(route); f.legWait = 0; f.blocked = 0; f.retryIn = 0; f.corridor.forced = false; f.rejected.clear(); phase("walkBack"); }
       }
       break;
     case "walkBack":
-      if (walk(dt, peers)) phase("doorClosing");
+      if (walk(dt, peers)) { f.corridor.active = false; phase("doorClosing"); }
       break;
     case "doorClosing":
       f.door = Math.max(0, 1 - f.elapsed / 0.8);
@@ -283,6 +344,7 @@ function resetPresentation() {
   const f = keeperRt.feed;
   f.phase = "idle"; f.elapsed = 0; f.x = door.x; f.z = door.z; f.heading = 0; f.door = 0; f.tip = 0; f.walking = false;
   f.route.length = 0; f.leg = 0; f.blocked = 0; f.slot = -1; f.mealStarted = false; f.pileStarted = false;
+  f.corridor.active = false; f.corridor.forced = false; f.corridor.points = []; f.legWait = 0; f.totalWait = 0; f.reroutes = 0; f.rerouteAttempts = 0; f.retryIn = 0; f.rejected.clear();
   keeperRt.clean.phase = "idle"; keeperRt.clean.elapsed = 0; keeperRt.clean.frame = 0;
   const a = keeperRt.arrival;
   a.phase = "idle"; a.elapsed = 0; a.door = 0; a.id = null;

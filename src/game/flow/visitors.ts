@@ -8,7 +8,7 @@ import { makeRng, shuffle } from "../logic/rng";
 import { SPECIES } from "../data/fish";
 import { isWingHabitat, SLOT_POS, STAND_H, TANKS } from "../data/tanks";
 import { ROOM_OF, roomOpen } from "../data/rooms";
-import { BENCH_FACING, BENCH_SEAT, ENTRY, OUTSIDE, REQUEST_SEAT, benchApproach, benchPose, hallOfX, lookSpot, reefLoop, requestEligible, route, seatApproach, seatById, seatExit, tankOrigin } from "../world";
+import { BENCH_FACING, BENCH_SEAT, ENTRY, OUTSIDE, REQUEST_SEAT, benchApproach, benchPose, hallOfX, insideRoom, lookSpot, reefLoop, requestEligible, route, seatApproach, seatById, seatExit, tankOrigin } from "../world";
 import { planRest, restDuration } from "../logic/seating";
 import { ask, fastMode, say, speak, wait } from "./ask";
 import { openTank } from "./actions";
@@ -20,6 +20,7 @@ import { meetPattern } from "./meaning";
 import { queuedVisitorTapState } from "../logic/visitorTap";
 import { CROWD_CAP, CROWD_EXTRA, RUSH_QUESTIONS, RUSH_SECONDS } from "../rush/config";
 import { createCrowdBudgetSampler, sampleCrowdBudget } from "../rush/crowdBudget";
+import { browseSpots, crowdRoute, crowdSpots, crowdWalkable, hasDepthNeighbour, type CrowdSpot } from "../rush/crowdSpots";
 
 /**
  * Visitors: they come in, look at each tank, react to how happy its fish are,
@@ -43,11 +44,16 @@ const arrivals = new Map<string, () => void>();
 let activeRequest: string | null = null;
 /** Cosmetic poses and visitor locations are deliberately runtime-only. */
 const crowdReactionAt = new Map<string, number>();
-const crowdMotion = new Map<string, { speed: number; startAt: number; retiring: boolean }>();
+interface CrowdMotion {
+  speed: number; startAt: number; retiring: boolean; stops: number;
+  progressAt: number; distance: number; skipUntil: number;
+  lateral: number; pauseUntil: number; pausePending: boolean;
+}
+const crowdMotion = new Map<string, CrowdMotion>();
 const rushQuestionVisitors = new Map<string, string>();
 let crowdEvent: string | null = null;
-let crowdArea = 0;
 let nextCrowdAt = 0;
+let nextDoorAt = 0;
 let crowdBudget = createCrowdBudgetSampler();
 let offerPaid: readonly string[] | null = null;
 let offerEvent: string | null = null;
@@ -62,9 +68,22 @@ export function sampleVisitorCrowdFrame(dt: number, eligible: boolean) {
 export function visitorCrowdStats() {
   let active = 0, cosmetic = 0;
   for (const v of rt.visitors) if (v.state !== "gone") { active++; if (v.cosmetic) cosmetic++; }
+  let closestPairDistance = Infinity, overlapPairs = 0;
+  for (let i = 0; i < rt.visitors.length; i++) {
+    const a = rt.visitors[i];
+    if (a.state === "gone" || a.seat > 0 || a.seatTarget || !insideRoom(a)) continue;
+    for (let j = i + 1; j < rt.visitors.length; j++) {
+      const b = rt.visitors[j];
+      if (b.state === "gone" || b.seat > 0 || b.seatTarget || !insideRoom(b)) continue;
+      const distance = Math.hypot(a.x - b.x, a.z - b.z);
+      closestPairDistance = Math.min(closestPairDistance, distance);
+      if (distance < 0.4) overlapPairs++;
+    }
+  }
   return {
     active, cosmetic, tier: crowdBudget.state.tier, maxVisitors: crowdBudget.state.maxVisitors,
-    reactionTimers: crowdReactionAt.size, trackedCosmetics: crowdMotion.size
+    reactionTimers: crowdReactionAt.size, trackedCosmetics: crowdMotion.size,
+    closestPairDistance: Number.isFinite(closestPairDistance) ? closestPairDistance : null, overlapPairs
   };
 }
 
@@ -94,7 +113,7 @@ export function spawnVisitor(type: VisitorType, request: Request | null, opts: {
     seat: 0,
     seatTarget: 0,
     until: 0,
-    plan: request || opts.scripted ? [] : plan,
+    plan: request || opts.scripted || opts.cosmetic ? [] : plan,
     seen: [],
     at: null,
     request,
@@ -127,7 +146,10 @@ export function spawnVisitor(type: VisitorType, request: Request | null, opts: {
   }
   if (request) lastKind = request.kind;
   rt.visitors.push(v);
-  if (v.cosmetic) crowdMotion.set(id, { speed: 0.9 + rand() * 0.2, startAt: rt.time, retiring: false });
+  if (v.cosmetic) crowdMotion.set(id, {
+    speed: 0.9 + rand() * 0.2, startAt: rt.time, retiring: false, stops: 0,
+    progressAt: rt.time, distance: Infinity, skipUntil: 0, lateral: 0, pauseUntil: 0, pausePending: false
+  });
   audio.play("door");
   syncWaiting();
   return v;
@@ -175,8 +197,8 @@ function startLook(v: VisitorRt, tankId: string) {
   const t = tankById(model(), tankId);
   const md = t ? mood(happiness(t)) : "okay";
   if (v.cosmetic) {
-    v.until = rt.time + 8 + rand() * 8;
-    crowdReactionAt.set(v.id, rt.time + 0.6 + rand() * 1.8);
+    v.until = rt.time + (rand() < 0.25 ? 2.5 + rand() * 1.5 : 6 + rand() * 8);
+    crowdReactionAt.set(v.id, rt.time + 0.3 + rand() * 3);
     return;
   }
   window.setTimeout(() => {
@@ -210,8 +232,9 @@ function startLook(v: VisitorRt, tankId: string) {
 }
 
 function nextLookOrLeave(v: VisitorRt) {
-  if (v.cosmetic && (crowdMotion.get(v.id)?.retiring || model().rush?.phase !== "rush")) {
-    leave(v);
+  if (v.cosmetic) {
+    if (crowdMotion.get(v.id)?.retiring || model().rush?.phase !== "rush") leave(v);
+    else chooseCrowdDestination(v);
     return;
   }
   if (!v.cosmetic && v.state === "look" && v.at && v.seen.length >= (v.restAfter ?? 1)) {
@@ -236,16 +259,12 @@ function nextLookOrLeave(v: VisitorRt) {
     v.seatId = undefined;
     v.seatTarget = 0;
   }
-  // Crowd members keep touring until the event ends, without occupying the
-  // ordinary visitors' seats. Shuffle once per tour, never every frame.
-  if (v.cosmetic && !v.plan.length) v.plan = crowdTour(v.at);
   const next = v.plan.shift();
   if (next && tankById(model(), next)) {
     const slot = tankSlot(next)!;
     v.state = "walk";
     v.at = next;
-    const spot = lookSpot(slot, v.cosmetic ? Math.floor(rand() * CROWD_CAP) : visitorNo + v.seen.length);
-    if (v.cosmetic) { spot.x += (rand() - 0.5) * 0.55; spot.z += rand() * 0.4; }
+    const spot = lookSpot(slot, visitorNo + v.seen.length);
     const from = seat ? seat.approach : v;
     const onward = slot === "I" ? reefLoop(from, spot) : route(from, spot);
     v.path = seat ? [...(seated ? [seat.front] : []), seat.approach, ...onward] : onward;
@@ -263,13 +282,15 @@ export function leave(v: VisitorRt) {
   const seat = v.seatId || v.poseSeatId ? seatById(v.seatId ?? v.poseSeatId) : null;
   if (!v.helped && !v.scripted && !v.cosmetic) payTips(v);
   crowdReactionAt.delete(v.id);
+  v.crowdSpot = undefined;
+  v.crowdGroup = undefined;
   v.state = "leave";
   v.request = null;
   v.at = null;
   v.face = null;
   // Stand in front of the seat before walking, never through the seat/backrest.
   if (seated) v.seatTarget = 0;
-  v.path = [...(seat ? seatExit(v, ENTRY, seat, seated) : route(v, ENTRY)), OUTSIDE];
+  v.path = [...(seat ? seatExit(v, ENTRY, seat, seated) : v.cosmetic ? crowdRoute(v, ENTRY, model().tanks) : route(v, ENTRY)), OUTSIDE];
   v.poseSeatId = seat?.id;
   v.seatId = undefined;
   syncWaiting();
@@ -343,13 +364,57 @@ function arrive(v: VisitorRt) {
   nextLookOrLeave(v);
 }
 
+/** Scalar-only neighbour pass: protected visitors are obstacles, never displaced. */
+function separateCrowd(v: VisitorRt, motion: CrowdMotion, dx: number, dz: number, distance: number, step: number, dt: number) {
+  const walking = distance > 0;
+  const ux = walking ? dx / distance : 0, uz = walking ? dz / distance : 0;
+  let lateral = 0, slow = 1, pushX = 0, pushZ = 0;
+  if (rt.time >= motion.skipUntil) for (let i = 0; i < rt.visitors.length; i++) {
+    const other = rt.visitors[i];
+    if (other === v || other.state === "gone") continue;
+    const otherMotion = other.cosmetic ? crowdMotion.get(other.id) : undefined;
+    if (otherMotion && rt.time < otherMotion.startAt) continue;
+    const x = other.x - v.x, z = other.z - v.z;
+    const d2 = x * x + z * z;
+    if (d2 > 1.05 * 1.05) continue;
+    const d = Math.sqrt(d2);
+    if (walking) {
+      const ahead = x * ux + z * uz, side = x * -uz + z * ux;
+      if (ahead > -0.25 && ahead < 1.05 && Math.abs(side) < 0.65) {
+        // A deterministic passing side avoids alternating left/right at exact alignment.
+        const sign = Math.abs(side) > 0.08 ? -Math.sign(side) : v.id < other.id ? -1 : 1;
+        lateral += sign * Math.max(0, 1.05 - d) * 1.5;
+        if (ahead > 0 && Math.abs(side) < 0.4) slow = Math.min(slow, 0.55 + Math.min(0.45, d * 0.4));
+      }
+    } else if (d < 0.45) {
+      const amount = Math.min(0.08, (0.45 - d) * dt * 3);
+      pushX -= (d > 0.001 ? x / d : v.id < other.id ? 1 : -1) * amount;
+      pushZ -= (d > 0.001 ? z / d : 0) * amount;
+    }
+  }
+  if (walking) {
+    motion.lateral += (Math.max(-0.65, Math.min(0.65, lateral)) - motion.lateral) * Math.min(1, dt * 7);
+    const forward = Math.min(distance, step * slow);
+    // Fade the passing offset into the reserved final spot so arrival always finishes.
+    const offset = motion.lateral * dt * Math.min(1, distance / 0.45);
+    const x = v.x + ux * forward - uz * offset, z = v.z + uz * forward + ux * offset;
+    if (crowdWalkable(x, z, model().tanks, true)) { v.x = x; v.z = z; }
+    else {
+      const baseX = v.x + ux * forward, baseZ = v.z + uz * forward;
+      if (crowdWalkable(baseX, baseZ, model().tanks, true)) { v.x = baseX; v.z = baseZ; }
+    }
+  } else if ((pushX || pushZ) && crowdWalkable(v.x + pushX, v.z + pushZ, model().tanks, true)) {
+    v.x += pushX; v.z += pushZ;
+  }
+}
+
 /** Per-frame walking and looking. */
 export function stepVisitors(dt: number) {
   const speedUp = fastMode() ? 4 : 1;
   for (const v of rt.visitors) {
     if (v.state === "gone") continue;
     const motion = v.cosmetic ? crowdMotion.get(v.id) : undefined;
-    if (motion && rt.time < motion.startAt) continue;
+    if (motion && (v.state === "walk" || v.state === "leave") && (rt.time < motion.startAt || rt.time < motion.pauseUntil)) { v.moving = false; continue; }
     if (v.cosmetic && v.state === "look" && rt.time >= (crowdReactionAt.get(v.id) ?? Infinity)) crowdReact(v);
     if (v.seat !== v.seatTarget) {
       // Turn at the spot in front of the seat, then sit back onto it over planted feet.
@@ -392,14 +457,40 @@ export function stepVisitors(dt: number) {
       const d = Math.hypot(dx, dz);
       const step = WALK_SPEED[v.type] * (motion?.speed ?? 1) * speedUp * dt;
       v.moving = true;
-      if (d <= step) {
+      if (motion) {
+        if (d < motion.distance - 0.05) { motion.distance = d; motion.progressAt = rt.time; }
+        else if (rt.time - motion.progressAt > 3) {
+          // A decision event, never a frame search: rejoin a safe route after a blocked corner.
+          motion.skipUntil = rt.time + 1.5;
+          motion.progressAt = rt.time;
+          motion.distance = Infinity;
+          const goal = v.path[v.path.length - 1];
+          const onward = crowdRoute(v, goal, model().tanks);
+          if (onward.length) { v.path = onward; continue; }
+          if (v.state !== "leave") { chooseCrowdDestination(v); continue; }
+        }
+      }
+      if (d <= step || (motion && v.path.length === 1 && d < 0.08)) {
         v.x = p.x;
         v.z = p.z;
         v.path.shift();
+        if (motion) {
+          motion.distance = Infinity;
+          motion.progressAt = rt.time;
+          // A pause is allowed only at a clear interior waypoint, away from door traffic.
+          if (motion.pausePending && v.path.length && insideRoom(v) && crowdWalkable(v.x, v.z, model().tanks)) {
+            let clear = true;
+            for (const other of rt.visitors) if (other !== v && other.state !== "gone" && Math.hypot(other.x - v.x, other.z - v.z) < 1.2) { clear = false; break; }
+            if (clear && Math.abs(v.z - ENTRY.z) > 0.8) {
+              motion.pauseUntil = rt.time + 1 + rand() * 1.5;
+              motion.pausePending = false;
+            }
+          }
+        }
         if (!v.path.length) arrive(v);
       } else {
-        v.x += (dx / d) * step;
-        v.z += (dz / d) * step;
+        if (motion && !v.scripted && !v.request && !v.helped && v.type !== "judge" && !v.seat && !v.seatTarget && (v.state === "walk" || v.state === "leave")) separateCrowd(v, motion, dx, dz, d, step, dt);
+        else { v.x += (dx / d) * step; v.z += (dz / d) * step; }
         const want = Math.atan2(dx, dz);
         let a = want - v.yaw;
         while (a > Math.PI) a -= Math.PI * 2;
@@ -409,6 +500,7 @@ export function stepVisitors(dt: number) {
       v.step += dt * 9 * speedUp * (motion?.speed ?? 1);
     } else {
       v.moving = false;
+      if (motion && v.state === "look" && !v.scripted && !v.request && !v.helped && v.type !== "judge" && !v.seat && !v.seatTarget) separateCrowd(v, motion, 0, 0, 0, 0, dt);
       if (v.face && v.seat === 0) {
         const want = Math.atan2(v.face.x - v.x, v.face.z - v.z);
         let a = want - v.yaw;
@@ -436,6 +528,8 @@ export function stepVisitors(dt: number) {
       if (v.state !== "gone") return true;
       crowdMotion.delete(v.id);
       crowdReactionAt.delete(v.id);
+      v.crowdSpot = undefined;
+      v.crowdGroup = undefined;
       rushQuestionVisitors.delete(v.id);
       exclaimed.delete(v.id);
       return false;
@@ -451,40 +545,110 @@ const TYPES: VisitorType[] = ["child", "adult", "fan"];
 /** Phase 2 adds grandma and the explorer. */
 const MORE_TYPES: VisitorType[] = ["child", "adult", "fan", "grandma", "explorer"];
 
-/** A varied tour across all open halls; the Shark Tunnel has its own people. */
-function crowdTankIds(): string[] {
-  const m = model();
-  return shuffle(m.tanks.filter((t) => {
-    if (isWingHabitat(t.type) || !t.fish.length) return false;
-    return roomOpen(ROOM_OF[t.slot], m.progress);
-  }).map((t) => t.id), rand);
+/** Reservations and ordinary look targets are consulted only at decisions. */
+function freeCrowdSpot(v: VisitorRt, spot: CrowdSpot): boolean {
+  for (const other of rt.visitors) {
+    if (other === v || other.state === "gone") continue;
+    if (other.crowdSpot && (other.crowdSpot.id === spot.id || Math.hypot(other.crowdSpot.x - spot.x, other.crowdSpot.z - spot.z) < 0.65)) return false;
+    if (!other.cosmetic) {
+      if (Math.hypot(other.x - spot.x, other.z - spot.z) < 0.6) return false;
+      const target = other.path[other.path.length - 1];
+      if (target && other.at && Math.hypot(target.x - spot.x, target.z - spot.z) < 0.6) return false;
+    }
+  }
+  return true;
 }
 
-/** Balance first destinations, including people still walking to an exhibit. */
-function crowdTour(previous: string | null = null): string[] {
-  const ids = crowdTankIds();
-  if (!ids.length) return ids;
-  let best = 0, fewest = Infinity;
-  for (let offset = 0; offset < ids.length; offset++) {
-    const i = (crowdArea + offset) % ids.length;
-    if (ids.length > 1 && ids[i] === previous) continue;
-    let count = 0;
-    for (const v of rt.visitors) {
-      if (v.state !== "gone" && v.state !== "leave" && (v.at ?? v.plan[0]) === ids[i]) count++;
+function chooseCrowdSpot(v: VisitorRt, spots: readonly CrowdSpot[], adjacent?: CrowdSpot): CrowdSpot | null {
+  let best: CrowdSpot | null = null, cost = Infinity, ties = 0;
+  const occupied = rt.visitors.filter((other) => other !== v && other.state !== "gone" && other.crowdSpot).map((other) => other.crowdSpot!);
+  const avoidDepth = spots.some((spot) => freeCrowdSpot(v, spot) && !hasDepthNeighbour(spot, occupied));
+  for (const spot of spots) {
+    if (!freeCrowdSpot(v, spot)) continue;
+    if (avoidDepth && !spot.browse && hasDepthNeighbour(spot, occupied)) continue;
+    let neighbours = 0;
+    for (const other of rt.visitors) {
+      if (other === v || other.state === "gone" || !other.crowdSpot || (v.crowdGroup && v.crowdGroup === other.crowdGroup)) continue;
+      if (Math.hypot(other.crowdSpot.x - spot.x, other.crowdSpot.z - spot.z) < 1.2) neighbours++;
     }
-    if (count < fewest) { fewest = count; best = i; }
+    const score = adjacent ? Math.hypot(adjacent.x - spot.x, adjacent.z - spot.z) + neighbours * 0.05 : neighbours;
+    if (score < cost - 0.001) { best = spot; cost = score; ties = 1; }
+    else if (Math.abs(score - cost) < 0.001 && rand() < 1 / ++ties) best = spot;
   }
-  crowdArea++;
-  return [ids[best], ...ids.filter((_, i) => i !== best)];
+  return best;
+}
+
+/** Each person chooses one stop. A unit can follow a peer's next stop, never a shared route. */
+function chooseCrowdDestination(v: VisitorRt, firstTank?: string, adjacent?: CrowdSpot) {
+  const m = model(), motion = crowdMotion.get(v.id);
+  const tanks = m.tanks.filter((t) => !isWingHabitat(t.type) && t.fish.length && roomOpen(ROOM_OF[t.slot], m.progress));
+  const previous = v.at;
+  let preferred = firstTank;
+  if (!preferred && v.crowdGroup && motion && rand() < 0.5) {
+    const peer = rt.visitors.find((p) => p !== v && p.crowdGroup === v.crowdGroup && p.crowdSpot && crowdMotion.get(p.id)?.stops === motion.stops + 1);
+    if (peer?.at) { preferred = peer.at; adjacent = peer.crowdSpot; }
+  }
+  let bestTank: TankRec | null = null, bestSpot: CrowdSpot | null = null, bestCost = Infinity;
+  // Prefer uncrowded exhibits, then the shared floor, then any remaining row space.
+  for (let pass = 0; pass < 3 && !bestSpot; pass++) {
+    for (const tank of tanks) {
+      if (firstTank && tank.id !== firstTank) continue;
+      if (!firstTank && tanks.length > 1 && tank.id === previous) continue;
+      const rows = crowdSpots(tank.slot, tank.type);
+      let count = 0;
+      for (const p of rt.visitors) if (p !== v && p.state !== "gone" && p.state !== "leave" && p.at === tank.id) count++;
+      const capacity = Math.min(rows.length, tank.type === "small" ? 4 : tank.type === "big" ? 5 : rows.length);
+      if (pass === 0 && count >= capacity) continue;
+      const spots = pass === 1 ? browseSpots(ROOM_OF[tank.slot]) : rows;
+      const spot = chooseCrowdSpot(v, spots, preferred === tank.id ? adjacent : undefined);
+      if (!spot) continue;
+      if (pass === 1 && tanks.some((other) => other !== tank && ROOM_OF[other.slot] === ROOM_OF[tank.slot] && Math.hypot(spot.x - SLOT_POS[other.slot].x, spot.z - SLOT_POS[other.slot].z) < Math.hypot(spot.x - SLOT_POS[tank.slot].x, spot.z - SLOT_POS[tank.slot].z))) continue;
+      let cost = (count + 0.2) / Math.max(1, spots.length);
+      if (ROOM_OF[tank.slot] === getGame().hall) cost *= 0.75;
+      cost *= 1 + Math.min(30, Math.hypot(v.x - spot.x, v.z - spot.z)) / 120;
+      cost *= 0.95 + rand() * 0.1;
+      if (preferred === tank.id) cost *= 0.001;
+      if (cost < bestCost) { bestCost = cost; bestTank = tank; bestSpot = spot; }
+    }
+  }
+  if (!bestTank || !bestSpot) { leave(v); return; }
+  const entering = v.x < ENTRY.x;
+  const entry = { x: ENTRY.x, z: v.z };
+  const path = crowdRoute(entering ? entry : v, bestSpot, m.tanks);
+  if (!path.length) { leave(v); return; }
+  v.crowdSpot = bestSpot;
+  v.at = bestTank.id;
+  v.state = "walk";
+  v.face = null;
+  v.anim = null;
+  v.path = entering ? [entry, ...path] : path;
+  if (motion) {
+    motion.stops++;
+    motion.distance = Infinity;
+    motion.progressAt = rt.time;
+    motion.pausePending = !entering && rand() < 0.2;
+    if (motion.pausePending) {
+      let from: Vec2 = v;
+      for (let i = 0; i < v.path.length; i++) {
+        const to = v.path[i];
+        const midpoint = { x: (from.x + to.x) / 2, z: (from.z + to.z) / 2 };
+        if (Math.hypot(from.x - to.x, from.z - to.z) > 2 && insideRoom(midpoint) && Math.abs(midpoint.z - ENTRY.z) > 0.8) {
+          v.path.splice(i, 0, midpoint);
+          break;
+        }
+        from = to;
+      }
+    }
+  }
 }
 
 function crowdReact(v: VisitorRt) {
   const tank = v.at ? tankById(model(), v.at) : null;
   const popular = tank?.fish.some((f) => SPECIES[f.species].kind === "animal");
   const reaction = rand();
-  const kind = reaction < 0.38 ? "point" : reaction < 0.76 ? "photo" : popular ? "jump" : "clap";
+  const kind = reaction < 0.33 ? "point" : reaction < 0.66 ? "photo" : reaction < 0.76 ? "hmm" : popular ? "jump" : "clap";
   v.anim = { kind, t0: rt.time };
-  v.bubble = kind === "jump" ? "heart" : "wow";
+  v.bubble = kind === "jump" ? "heart" : kind === "hmm" ? "hmm" : "wow";
   v.bubbleT0 = rt.time;
   crowdReactionAt.set(v.id, rt.time + 3 + rand() * 5);
   // Ambient cheers are staggered and quiet periods remain available for speech.
@@ -547,9 +711,10 @@ function rushVisitorsTick() {
     if (crowdEvent !== null) {
       for (const v of rt.visitors) if (v.cosmetic) leave(v);
       crowdEvent = null;
-      crowdArea = 0;
       nextCrowdAt = 0;
+      nextDoorAt = 0;
       crowdReactionAt.clear();
+      crowdMotion.clear();
       rushQuestionVisitors.clear();
       offerPaid = null;
       offerEvent = null;
@@ -560,7 +725,6 @@ function rushVisitorsTick() {
   const eventId = rush.event.id;
   if (crowdEvent !== eventId) {
     crowdEvent = eventId;
-    crowdArea = 0;
     nextCrowdAt = RUSH_SECONDS - rush.event.remaining;
     rushQuestionVisitors.clear();
   }
@@ -595,20 +759,28 @@ function rushVisitorsTick() {
     motion.retiring = excess > 0;
     if (motion.retiring) excess--;
   }
-  if (elapsed >= nextCrowdAt && cosmetic < cosmeticLimit && total < budget) {
-    const group = Math.min(3 + Math.floor(rand() * 2), cosmeticLimit - cosmetic, budget - total);
-    const tour = crowdTour();
-    const twoAdults = rand() < 0.25;
+  while (elapsed >= nextCrowdAt && cosmetic < cosmeticLimit && total < budget) {
+    const size = rand();
+    const group = Math.min(size < 0.55 ? 1 : size < 0.85 ? 2 : 3, cosmeticLimit - cosmetic, budget - total);
+    let firstTank: string | undefined, adjacent: CrowdSpot | undefined, groupId = "";
     for (let i = 0; i < group; i++) {
-      const v = spawnVisitor(i === 0 || (twoAdults && i === group - 1) ? "adult" : "child", null, { cosmetic: true });
-      v.plan = [...tour];
-      v.x += (i - 1) * 0.32;
-      v.z -= rand() * 0.8;
+      const type = group === 1 ? MORE_TYPES[Math.floor(rand() * MORE_TYPES.length)] : i === 0 ? "adult" : i === 1 ? "child" : "fan";
+      const v = spawnVisitor(type, null, { cosmetic: true });
+      if (!groupId) groupId = v.id;
+      v.crowdGroup = group > 1 ? groupId : undefined;
+      v.z += ((visitorNo % 3) - 1) * 0.3;
+      // Queuing happens outside the room, with a distinct lane and 0.65 s gap.
       v.step = rand() * Math.PI * 2;
-      crowdMotion.get(v.id)!.startAt = rt.time + i * 0.2 + rand() * 0.15;
+      const motion = crowdMotion.get(v.id)!;
+      motion.startAt = Math.max(rt.time, nextDoorAt);
+      nextDoorAt = motion.startAt + 0.65 + rand() * 0.12;
+      chooseCrowdDestination(v, firstTank, adjacent);
+      firstTank ??= v.at ?? undefined;
+      adjacent = v.crowdSpot;
       total++;
+      cosmetic++;
     }
-    nextCrowdAt = elapsed + 6 + rand() * 2;
+    nextCrowdAt += 2.3 + rand() * 0.4;
   }
   const offered = rushQuestionCount(eventId);
   if (!waiting && ordinary < (g.model.progress.tickets ? 4 : 3) && total < CROWD_CAP && offered < RUSH_QUESTIONS &&
@@ -1089,6 +1261,7 @@ export function showTargets(t: TankRec): ShowTarget[] {
 
 /** Clear visitors (new game / title). */
 export function resetVisitors() {
+  for (const v of rt.visitors) { v.crowdSpot = undefined; v.crowdGroup = undefined; }
   clearVisitorTapQueue();
   rt.glow.visitors.clear();
   resetCelebrations();
@@ -1101,8 +1274,8 @@ export function resetVisitors() {
   crowdMotion.clear();
   rushQuestionVisitors.clear();
   crowdEvent = null;
-  crowdArea = 0;
   nextCrowdAt = 0;
+  nextDoorAt = 0;
   crowdBudget = createCrowdBudgetSampler();
   offerPaid = null;
   offerEvent = null;

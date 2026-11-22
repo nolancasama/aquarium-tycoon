@@ -2007,6 +2007,11 @@ mark.key {
   color: var(--deep);
   font-size: 16px;
 }
+/* Title plus the "Tap the speaker" hint, directly above the speaker cards. */
+.counter-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.counter-head:empty { display: none; }
+.shop-strip:not(.expansion-animal-strip) { flex-wrap: wrap; row-gap: 6px; }
+.shop-strip:not(.expansion-animal-strip) > .counter-head { flex: 0 0 100%; justify-content: center; }
 .counter-cards {
   display: flex;
   gap: 8px;

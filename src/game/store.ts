@@ -46,6 +46,10 @@ export interface Settings {
   sayAloud?: boolean;
   audioSetupDone?: boolean;
   speakTipSeen?: boolean;
+  /** A speaker (name pronunciation) has been tapped on this device. */
+  namePreviewUsed?: boolean;
+  /** How many times the "Tap the speaker" hint has been shown (capped). */
+  nameHintViews?: number;
 }
 
 export type AnswerMode = "speak" | "say-tap" | "tap";
@@ -246,7 +250,9 @@ export const DEFAULT_SETTINGS: Settings = {
   slowVoice: false,
   sayAloud: false,
   audioSetupDone: false,
-  speakTipSeen: false
+  speakTipSeen: false,
+  namePreviewUsed: false,
+  nameHintViews: 0
 };
 
 export function parseSettings(raw: string | null): Settings {
@@ -261,7 +267,9 @@ export function parseSettings(raw: string | null): Settings {
         slowVoice: s.slowVoice === true,
         sayAloud: s.sayAloud === true,
         audioSetupDone: s.audioSetupDone === true,
-        speakTipSeen: s.speakTipSeen === true
+        speakTipSeen: s.speakTipSeen === true,
+        namePreviewUsed: s.namePreviewUsed === true,
+        nameHintViews: Math.max(0, Math.min(99, Math.floor(Number(s.nameHintViews) || 0)))
       };
     }
   } catch {

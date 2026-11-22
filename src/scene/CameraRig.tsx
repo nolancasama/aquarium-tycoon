@@ -3,6 +3,7 @@ import { useFrame, useThree } from "@react-three/fiber";
 import * as THREE from "three";
 import { rt } from "../game/runtime";
 import { getGame } from "../game/store";
+import { isCameraArrival } from "../game/cameraArrival";
 import { TANKS } from "../game/data/tanks";
 import { HALL_X, PEDESTAL, tankOrigin, waterCentre } from "../game/world";
 import { tankById } from "../game/logic/model";
@@ -306,6 +307,7 @@ export function CameraRig() {
   const want = useRef(new THREE.Vector3());
   const wantLook = useRef(new THREE.Vector3());
   const ready = useRef(false);
+  const previousArea = useRef<{ screen: string; hall: number } | null>(null);
   const shift = useRef(0);
   const shiftX = useRef(0);
   const fadeEl = useRef<HTMLElement | null>(null);
@@ -316,6 +318,8 @@ export function CameraRig() {
     cameraRef.current = cam;
     const c = rt.camera;
     const g = getGame();
+    const arrival = isCameraArrival(previousArea.current, g);
+    previousArea.current = { screen: g.screen, hall: g.hall };
     const aspect = size.width / Math.max(1, size.height);
     if (rt.atriumReveal && c.shot) {
       const p = rt.atriumReveal.reducedMotion ? 0.5 : THREE.MathUtils.smoothstep(rt.time - rt.atriumReveal.t0, 0, 3.6);
@@ -398,7 +402,7 @@ export function CameraRig() {
       want.current.copy(v.pos);
       wantLook.current.copy(v.target);
     }
-    if (!ready.current || c.snap) {
+    if (!ready.current || c.snap || arrival) {
       pos.current.copy(want.current);
       look.current.copy(wantLook.current);
       ready.current = true;
@@ -415,7 +419,8 @@ export function CameraRig() {
     // perspective change.
     const h = size.height;
     const wantShift = g.screen === "game" && bottomPanel.height > 0 ? Math.min(bottomPanel.height * 0.5, h * 0.3) : 0;
-    shift.current += (wantShift - shift.current) * Math.min(1, dt * 5);
+    if (arrival) shift.current = wantShift;
+    else shift.current += (wantShift - shift.current) * Math.min(1, dt * 5);
     // Results: the trophy sits in the left part of a wide screen, beside the card.
     // Close-ups: the tank slides left just enough for its status panel.
     const wantX =
@@ -424,7 +429,8 @@ export function CameraRig() {
         : g.screen === "game" && g.view === "tank" && g.tankId && !c.shot
           ? besideTank(g.tankId, want.current, wantLook.current, size.width, h, wantShift)
           : 0;
-    shiftX.current += (wantX - shiftX.current) * Math.min(1, dt * 5);
+    if (arrival) shiftX.current = wantX;
+    else shiftX.current += (wantX - shiftX.current) * Math.min(1, dt * 5);
     // A celebrating visitor stands where the status panel is: fade it, never move it.
     tankStatusEl.current?.classList.toggle("celebrating", rt.celebrations.size > 0);
     if (Math.abs(shift.current) > 0.5 || Math.abs(shiftX.current) > 0.5) cam.setViewOffset(size.width, h, shiftX.current, shift.current, size.width, h);

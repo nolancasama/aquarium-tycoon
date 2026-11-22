@@ -4,11 +4,13 @@
   width: 110px; height: 88px; min-width: 88px; min-height: 88px;
   padding: 0; border: 0; background: transparent; box-shadow: none;
   border-radius: 12px; pointer-events: auto; cursor: pointer;
+  touch-action: manipulation;
 }
 .name-preview-button:focus-visible { outline: 3px solid var(--aqua); outline-offset: 2px; }
 .name-preview-picture { display: flex; pointer-events: none; }
 .name-preview-picture > svg { width: 88px; height: 78px; }
-.name-preview .name-preview-speaker { position: absolute; right: 2px; bottom: 2px; width: 16px; height: 16px; opacity: .55; }
+/* Bottom-right corner of the picture: visible, but off the animal itself. */
+.name-preview .name-preview-speaker { position: absolute; right: -2px; bottom: -2px; }
 .name-preview-label {
   position: absolute; z-index: 2; top: 4px; left: 50%; transform: translateX(-50%);
   width: max-content; max-width: 150px; padding: 4px 8px; border-radius: 8px;
@@ -18,4 +20,38 @@
 .name-preview-label .ja { display: block; font-size: 12px; }
 .name-preview-picture.pulse { animation: name-preview-pulse 300ms ease-out; }
 @keyframes name-preview-pulse { 50% { transform: scale(1.12); } }
-@media (prefers-reduced-motion: reduce) { .name-preview-picture.pulse { animation: none; } }
+
+/* ---- One speaker style for every animal name ---- */
+.speaker-badge {
+  display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;
+  border-radius: 50%; background: #1f8fb0; color: #fff;
+  border: 2px solid #fff; box-shadow: 0 1px 4px rgb(10 50 70 / 35%);
+  pointer-events: none;
+}
+.speaker-badge svg { display: block; }
+/* Not yet discovered on this device: a few gentle bounces each time it appears, then still. */
+.speaker-badge.fresh { animation: speaker-invite 1.1s ease-in-out .5s 3; }
+@keyframes speaker-invite {
+  0%, 100% { transform: translateY(0) scale(1); box-shadow: 0 1px 4px rgb(10 50 70 / 35%); }
+  40% { transform: translateY(-4px) scale(1.1); box-shadow: 0 0 0 5px rgb(31 143 176 / 25%); }
+}
+/* Speaking: the sound waves ripple until the name has been read. */
+.speaker-badge.playing { background: #f0a020; transform: scale(1.12); transition: transform .15s; }
+.speaker-badge.playing .wave { animation: speaker-wave .6s ease-in-out infinite; }
+.speaker-badge.playing .w2 { animation-delay: .2s; }
+@keyframes speaker-wave { 50% { opacity: .2; } }
+/* Speech cannot play here (no voice, or sound turned off): the name still shows. */
+.speaker-badge.off { background: #8a99a3; }
+
+.speaker-hint {
+  position: relative; display: inline-flex; align-items: center; gap: 6px;
+  width: max-content; max-width: 100%; padding: 3px 10px 3px 4px; border-radius: 14px;
+  background: #fff7d6; border: 2px solid #f0c040; color: var(--deep);
+  font-size: 15px; line-height: 1.15; pointer-events: none;
+}
+.speaker-hint .ja { display: block; font-size: 11px; font-weight: 700; }
+.speaker-hint .speaker-badge { animation: none; }
+
+@media (prefers-reduced-motion: reduce) {
+  .name-preview-picture.pulse, .speaker-badge.fresh, .speaker-badge.playing .wave { animation: none; }
+}

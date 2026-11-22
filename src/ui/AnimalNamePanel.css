@@ -27,3 +27,13 @@
   /* Left of the right-hand status card, right of the goals card. */
   .animal-name-panel { top: 92px; left: 224px; transform: none; width: 290px; }
 }
+/* Species word with the shared speaker: the whole word is the tap target. */
+.animal-name-panel .animal-species { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; margin-bottom: 6px; }
+.animal-name-panel .animal-species-speaker {
+  display: inline-flex; align-items: center; gap: 8px; min-height: 48px; padding: 4px 12px 4px 4px;
+  border: 2px solid #a6d7e8; border-radius: 26px; background: #eef9fd; color: var(--deep);
+  box-shadow: none; cursor: pointer; touch-action: manipulation;
+}
+.animal-species-word { font-size: 18px; font-weight: 800; }
+.animal-name-panel .animal-species-speaker small { display: inline; margin: 0; font-size: 13px; }
+.animal-name-panel .speaker-hint small { display: block; margin: 0; }

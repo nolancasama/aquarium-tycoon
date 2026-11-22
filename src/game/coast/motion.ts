@@ -1,5 +1,6 @@
 import type { Vec2, Vec3 } from "../types";
 import { ISLAND_CLEAR, rampFootprint, SWIM_MARGIN, type CoastHabitat, type ExhibitDef } from "../data/coast";
+import { CORRIDOR_RADIUS, corridorDistance, corridorSide, type KeeperCorridor } from "./corridor";
 
 /**
  * Semi-aquatic movement (penguins, seals, sea otters). Deterministic and
@@ -91,6 +92,8 @@ export interface Mover {
   feeding?: { spot: Vec3; station: Vec2; stage: "approach" | "eating"; routed: boolean; bites: number; nextBite: number; until: number };
   /** Time yielding on an obstructed walking leg, used to choose another valid destination. */
   blockedFor?: number;
+  /** A short, independently scheduled walk off a keeper route. Never saved. */
+  yielding?: { spot: Vec3 | null; starts: number; retry: number; walking: boolean; forced?: boolean };
 }
 
 export interface MoveCtx {
@@ -105,6 +108,7 @@ export interface MoveCtx {
   movers?: readonly Mover[];
   /** Penguin staff body, reused by the runtime; checked on each swept movement step. */
   staff?: { x: number; z: number; active: boolean; r: number };
+  corridor?: KeeperCorridor;
   /** Cleaning staff on the land shelf during the Clean montage (penguins walk round them). */
   crew?: readonly { x: number; z: number; r: number }[];
   /** Events: entered or left the water (for milestones and activities). */
@@ -376,15 +380,18 @@ function rampLane(m: Mover, ex: ExhibitDef, i: number, up = false) {
   return r.top.x + (up ? 1 : -1) * Math.min(1.05, (r.width - 1.1) / 2);
 }
 
-function destinationFree(m: Mover, q: Vec2, ctx: MoveCtx, clearance = PENGUIN_LAND_SEPARATION + 0.12) {
+function destinationFree(m: Mover, q: Vec2, ctx: MoveCtx, clearance = PENGUIN_LAND_SEPARATION + 0.12, ignoreReservations = false) {
   if (m.species !== "penguin") return true;
+  if (ctx.corridor?.active && corridorDistance(ctx.corridor, q) < CORRIDOR_RADIUS) return false;
   if (ctx.staff?.active && Math.hypot(q.x - ctx.staff.x, q.z - ctx.staff.z) < ctx.staff.r + 0.12) return false;
   for (const c of ctx.crew ?? []) if (Math.hypot(q.x - c.x, q.z - c.z) < c.r + 0.12) return false;
   for (const peer of ctx.movers ?? []) {
     if (peer === m) continue;
     if (Math.hypot(peer.x - q.x, peer.z - q.z) < clearance) return false;
+    if (ignoreReservations) continue;
     const end = peer.path[peer.path.length - 1];
     if (end && Math.hypot(end.x - q.x, end.z - q.z) < clearance) return false;
+    if (peer.yielding?.spot && Math.hypot(peer.yielding.spot.x - q.x, peer.yielding.spot.z - q.z) < clearance) return false;
   }
   return true;
 }
@@ -397,6 +404,8 @@ function leaveWater(m: Mover, ex: ExhibitDef, ctx: MoveCtx, rampsOnly = false): 
     ...(m.species === "otter" || rampsOnly ? [] : ex.islands.map((isl, i) => ({ at: { x: isl.climb.x, y: ex.pool.surface - 0.06, z: isl.climb.z }, kind: "island" as const, i })))
   ].sort(() => rand(m) - 0.5);
   for (const e of exits) {
+    if (m.species === "penguin" && e.kind === "ramp" && ctx.corridor?.active &&
+      corridorDistance(ctx.corridor, { x: e.at.x, z: ex.ramps[e.i].top.z }) < CORRIDOR_RADIUS) continue;
     // One incoming bird owns the landing until it has climbed clear. Others
     // continue swimming rather than forming a stationary crowd at the toe.
     if (m.species === "penguin" && e.kind === "ramp" && ctx.movers?.some((q) => q !== m &&
@@ -503,12 +512,77 @@ function ledgePath(ex: ExhibitDef, i: number, rest = ex.ledges![i].rest): Vec3[]
 
 // ------------------------------------------------------------------ the step
 
+const anticipated = { x: 0, z: 0 };
+
+/** Local anticipation only. A yield decision samples short, straight, swept-safe walks. */
+function yieldToKeeper(m: Mover, ex: ExhibitDef, dt: number, ctx: MoveCtx): boolean {
+  const c = ctx.corridor;
+  if (m.yielding && (!c?.active || (corridorDistance(c, m) > CORRIDOR_RADIUS + 0.6 &&
+    Math.hypot(m.x - c.x, m.z - c.z) > 2.5))) {
+    m.yielding = undefined;
+    m.path = []; m.mode = "rest"; m.speed = 0; m.blockedFor = 0;
+    m.until = ctx.time + 0.2 + rand(m) * 0.8;
+    if (m.feeding) { m.feeding.routed = false; m.feeding.stage = "approach"; }
+  }
+  if (!c?.active || m.area !== "land" || (m.mode !== "walk" && m.mode !== "rest")) return false;
+  // Keep this check cheap for the rest of the colony. Swimming is never held here.
+  if (!m.yielding && Math.hypot(m.x - c.x, m.z - c.z) > 4.8) return false;
+  if (!m.yielding) {
+    const to = m.path[0], d = to ? Math.hypot(to.x - m.x, to.z - m.z) : 0;
+    const ahead = Math.min(d, PARAMS.penguin.walk * 2);
+    anticipated.x = m.x + (to ? (to.x - m.x) / (d || 1) * ahead : 0);
+    anticipated.z = m.z + (to ? (to.z - m.z) / (d || 1) * ahead : 0);
+    if (corridorDistance(c, m) >= CORRIDOR_RADIUS && corridorDistance(c, anticipated) >= CORRIDOR_RADIUS) return false;
+    const distance = Math.hypot(m.x - c.x, m.z - c.z);
+    m.yielding = { spot: null, starts: ctx.time + Math.min(0.6, Math.max(0, distance - 1.2) * 0.16) * rand(m), retry: 0, walking: false };
+    m.path = []; m.speed = 0; m.rampNext = -1; m.ledgeNext = -1; m.action = null;
+    if (m.feeding) m.feeding.routed = false;
+  }
+  const y = m.yielding;
+  if (c.forced && !y.forced) {
+    y.forced = true; y.spot = null; y.starts = ctx.time; y.retry = 0; y.walking = false; m.path = [];
+  }
+  if (!y.spot && ctx.time >= y.retry) {
+    const side = corridorSide(c, m);
+    // On-centre birds choose independently; off-centre birds retain their own side.
+    if (Math.hypot(side.x - m.x, side.z - m.z) < 0.04) side.side = rand(m) < 0.5 ? -1 : 1;
+    for (const offset of [0, 0.55, -0.55, 1.1, -1.1, 1.7, -1.7]) {
+      for (const direction of y.forced ? [side.side, -side.side] : [side.side]) {
+      for (const width of [CORRIDOR_RADIUS + 0.16, CORRIDOR_RADIUS + 0.55, CORRIDOR_RADIUS + 1]) {
+        const q = { x: side.x + side.tz * direction * width + side.tx * offset,
+          z: side.z - side.tx * direction * width + side.tz * offset, y: ex.land.y };
+        if (corridorDistance(c, q, false) < CORRIDOR_RADIUS + 0.08 || !destinationFree(m, q, ctx, PENGUIN_LAND_SEPARATION + 0.12, y.forced) ||
+          !landLegClear(ex, m, q, ctx.landItems, PARAMS.penguin.body) ||
+          !peerStepClear(m, q.x, q.y, q.z, ctx.movers ?? []) ||
+          (ctx.staff?.active && segDist(m, q, ctx.staff) < Math.min(ctx.staff.r, Math.hypot(m.x - ctx.staff.x, m.z - ctx.staff.z)) - 1e-8)) continue;
+        y.spot = q;
+        break;
+      }
+      if (y.spot) break;
+      }
+      if (y.spot) break;
+    }
+    y.retry = ctx.time + 0.8 + rand(m) * 0.3;
+  }
+  if (ctx.time < y.starts || !y.spot) { m.mode = "rest"; m.speed = 0; return true; }
+  if (!y.walking) { m.path = [y.spot]; m.mode = "walk"; y.walking = true; }
+  if (m.path.length) {
+    m.mode = "walk";
+    if (travel(m, ex, dt, PARAMS.penguin.walk, true, ctx)) { m.mode = "rest"; m.speed = 0; }
+    if ((m.blockedFor ?? 0) > 0.8 && ctx.time >= y.retry) {
+      y.spot = null; y.walking = false; m.path = []; m.blockedFor = 0;
+    }
+  } else { m.mode = "rest"; m.speed = 0; }
+  return true;
+}
+
 /** Advance one animal by dt seconds. */
 export function stepMover(m: Mover, ex: ExhibitDef, dt: number, ctx: MoveCtx) {
   const p = PARAMS[m.species];
   // Flipper strokes quicken with speed in the water (a burst beats ~1.5x faster).
   m.phase += dt * (m.speed > 0.05 ? (m.area === "water" ? (m.species === "penguin" ? 3 + m.speed * 2 : 6) : 9) : 1.2);
   if (m.action && ctx.time > m.actionUntil) m.action = null;
+  if (m.species === "penguin" && yieldToKeeper(m, ex, dt, ctx)) return;
   if (m.species === "penguin" && !m.feeding && (m.mode === "swim" || m.mode === "breathe") && (m.blockedFor ?? 0) > 1.5) clearCrowdedSwimLeg(m, ex, ctx);
   if (m.feeding) {
     const meal = m.feeding;
@@ -652,6 +726,10 @@ export function stepMover(m: Mover, ex: ExhibitDef, dt: number, ctx: MoveCtx) {
           m.exit = null;
           if (e.kind === "ramp") {
             const r = ex.ramps[e.i];
+            if (ctx.corridor?.active && corridorDistance(ctx.corridor, { x: m.x, z: r.top.z }) < CORRIDOR_RADIUS) {
+              nextSwimLeg(m, ex, ctx, true);
+              break;
+            }
             m.mode = "rampUp";
             m.from = { x: m.x, y: m.y, z: m.z };
             m.path = [{ x: m.x, y: ex.pool.surface - 0.06, z: r.bottom.z }, { x: m.x, y: ex.land.y, z: r.top.z }];
@@ -718,8 +796,11 @@ export function stepMover(m: Mover, ex: ExhibitDef, dt: number, ctx: MoveCtx) {
 }
 
 /** A small visibility graph around solid footprints, used only for station trips. */
-export function stationLandRoute(ex: ExhibitDef, from: Vec2, to: Vec2, items: MoveCtx["landItems"], body = PARAMS.penguin.body): Vec3[] | null {
-  const clear = (a: Vec2, b: Vec2) => landLegClear(ex, a, b, items, body);
+export function stationLandRoute(ex: ExhibitDef, from: Vec2, to: Vec2, items: MoveCtx["landItems"], body = PARAMS.penguin.body,
+  occupants: readonly { x: number; z: number; r: number }[] = []): Vec3[] | null {
+  const clear = (a: Vec2, b: Vec2) => landLegClear(ex, a, b, items, body) && occupants.every((o) =>
+    segDist(a, b, o) >= Math.min(o.r, Math.hypot(a.x - o.x, a.z - o.z)) - 1e-8);
+  if (occupants.some((o) => Math.hypot(to.x - o.x, to.z - o.z) < o.r)) return null;
   if (!clear(to, to)) return null;
   if (clear(from, to)) return [{ ...to, y: ex.land.y }];
   const points: Vec2[] = [from, to];
@@ -730,6 +811,12 @@ export function stationLandRoute(ex: ExhibitDef, from: Vec2, to: Vec2, items: Mo
       const a = i * Math.PI / 8, q = { x: o.x + Math.cos(a) * radius, z: o.z + Math.sin(a) * radius };
       if (clear(q, q)) points.push(q);
     }
+  }
+  // Staff reroutes may start very close to a bird. Dynamic bodies allow a
+  // separating first leg, while ordinary solid footprints remain impassable.
+  for (const o of occupants) for (let i = 0; i < 16; i++) {
+    const a = i * Math.PI / 8, q = { x: o.x + Math.cos(a) * (o.r + 0.12), z: o.z + Math.sin(a) * (o.r + 0.12) };
+    if (clear(q, q)) points.push(q);
   }
   const dist = points.map(() => Infinity), previous = points.map(() => -1), visited = new Set<number>();
   dist[0] = 0;
@@ -753,12 +840,12 @@ export function stationLandRoute(ex: ExhibitDef, from: Vec2, to: Vec2, items: Mo
 }
 
 /** Distinct safe standing places around the tray; occupied slots stay solid. */
-export function stationSpots(ex: ExhibitDef, station: Vec2, count: number, items: MoveCtx["landItems"]): Vec3[] {
+export function stationSpots(ex: ExhibitDef, station: Vec2, count: number, items: MoveCtx["landItems"], corridor?: KeeperCorridor): Vec3[] {
   const spots: Vec3[] = [];
   for (const radius of [0.82, 1.12, 1.42, 1.72]) for (let i = 0; i < 24 && spots.length < count; i++) {
     const a = i * Math.PI / 12;
     const q = { x: station.x + Math.sin(a) * radius, z: station.z + Math.cos(a) * radius, y: ex.land.y };
-    if (landLegClear(ex, q, q, items, PARAMS.penguin.body) && spots.every((p) => Math.hypot(p.x - q.x, p.z - q.z) >= PENGUIN_LAND_SEPARATION + 0.04)) spots.push(q);
+    if ((!corridor?.active || corridorDistance(corridor, q, false) >= CORRIDOR_RADIUS + 0.12) && landLegClear(ex, q, q, items, PARAMS.penguin.body) && spots.every((p) => Math.hypot(p.x - q.x, p.z - q.z) >= PENGUIN_LAND_SEPARATION + 0.04)) spots.push(q);
   }
   return spots;
 }
@@ -828,7 +915,8 @@ function travel(m: Mover, ex: ExhibitDef, dt: number, speed: number, steer: bool
     const staff = ctx.staff;
     if (!swimming && m.mode !== "arrive" && staff?.active && Math.abs(m.y - ex.land.y) < 0.85) {
       const ax = m.x - staff.x, az = m.z - staff.z, distance = Math.hypot(ax, az);
-      if (distance < staff.r + 1.3 && -(ax * vx + az * vz) > -0.1) {
+      if (distance < staff.r + 1.3 && -(ax * vx + az * vz) > -0.1 &&
+        segDist(m, t, staff) < Math.min(staff.r, distance) - 1e-8) {
         const strength = Math.max(0, (staff.r + 1.3 - distance) / 1.3);
         const horizontal = Math.hypot(vx, vz) || 1, oldVx = vx;
         vx += (vz / horizontal * 1.4 + ax / (distance || 1)) * strength;
@@ -873,6 +961,13 @@ function travel(m: Mover, ex: ExhibitDef, dt: number, speed: number, steer: bool
     let valid = true;
     if (swimming) valid = waterLegClear(ex, m, proposed, PARAMS.penguin.body) && waterLegClear(ex, proposed, t, PARAMS.penguin.body) && proposed.y >= ex.pool.floor + SWIM_MARGIN && proposed.y <= ex.pool.surface - 0.04;
     else if (m.mode === "walk") valid = landLegClear(ex, m, proposed, ctx.landItems, PARAMS.penguin.body) && landLegClear(ex, proposed, t, ctx.landItems, PARAMS.penguin.body);
+    // Outside birds cannot enter. Inside birds need room to turn before leaving
+    // (especially around an endpoint); monotonically increasing distance here
+    // deadlocks a perfectly safe curved waddle. Staff/peer sweeps still apply.
+    if (!swimming && m.mode === "walk" && ctx.corridor?.active) {
+      const before = corridorDistance(ctx.corridor, m), after = corridorDistance(ctx.corridor, proposed);
+      if (before >= CORRIDOR_RADIUS && after < CORRIDOR_RADIUS - 1e-7) valid = false;
+    }
     if (!swimming && m.mode !== "arrive" && staff?.active && Math.abs(proposed.y - ex.land.y) < 0.85 &&
       segDist(m, proposed, staff) < Math.min(staff.r, Math.hypot(m.x - staff.x, m.z - staff.z)) - 1e-8) valid = false;
     // A cleaner that appears beside a bird at a montage cut: the bird may only move away.

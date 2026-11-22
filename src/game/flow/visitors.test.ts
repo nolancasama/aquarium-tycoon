@@ -3,7 +3,8 @@ import { buyFish, newModel, newTank, placeFish } from "../logic/model";
 import { requestReward, type Request } from "../logic/requests";
 import { resetRuntime, rt } from "../runtime";
 import { getGame, model, setGame } from "../store";
-import { BENCH_FACING, BENCH_FRONT, BENCH_SEAT, ENTRY, SEATS, seatApproach, seatExit } from "../world";
+import { BENCH_FACING, BENCH_FRONT, BENCH_SEAT, ENTRY, SEATS, insideRoom, seatApproach, seatExit } from "../world";
+import { crowdWalkable } from "../rush/crowdSpots";
 import { answerShow, cancelShow, helped, openRequest, leave, numbersAround, numberSlots, resetVisitors, sampleVisitorCrowdFrame, scripted, seedVisitors, spawnVisitor, stepVisitors, visitorCrowdStats, visitorsTick, walkTo, whatColorChoices } from "./visitors";
 import { CROWD_CAP, CROWD_EXTRA, RUSH_QUESTIONS, RUSH_SECONDS } from "../rush/config";
 import { newRushState } from "../rush/types";
@@ -89,16 +90,14 @@ describe("visitor and judge answer choices", () => {
 });
 
 describe("Rush Hour visitors", () => {
-  it("brings adult and child groups up to the cosmetic limit and leaves naturally without tipping", () => {
+  it("brings small arrival units up to the cosmetic limit and leaves naturally without tipping", () => {
     seedVisitors(777);
     rushAt();
     for (let i = 0; i < 3; i++) spawnVisitor("adult", null);
     visitorsTick(0);
     const firstGroup = rt.visitors.filter((v) => v.cosmetic);
-    expect(firstGroup.length).toBeGreaterThanOrEqual(3);
-    expect(firstGroup.length).toBeLessThanOrEqual(4);
-    expect(firstGroup.map((v) => v.type)).toContain("adult");
-    expect(firstGroup.map((v) => v.type)).toContain("child");
+    expect(firstGroup.length).toBeGreaterThanOrEqual(1);
+    expect(firstGroup.length).toBeLessThanOrEqual(3);
     for (const remaining of [75, 60, 45, 30, 15, 1]) { rushAt(remaining); visitorsTick(0); }
     const crowd = rt.visitors.filter((v) => v.cosmetic);
     expect(crowd.length).toBeLessThanOrEqual(CROWD_EXTRA);
@@ -119,6 +118,19 @@ describe("Rush Hour visitors", () => {
     visitorsTick(0);
     expect(rt.visitors).toHaveLength(CROWD_CAP);
     expect(rt.visitors.some((v) => v.cosmetic)).toBe(false);
+  });
+
+  it("spills one-tank arrivals onto browse spots after the soft capacity", () => {
+    seedVisitors(777);
+    rushAt();
+    for (let elapsed = 0; elapsed <= 30; elapsed += 3) {
+      rushAt(RUSH_SECONDS - elapsed);
+      visitorsTick(0);
+    }
+    const crowd = rt.visitors.filter((v) => v.cosmetic && v.state !== "leave");
+    expect(crowd.filter((v) => v.crowdSpot && !v.crowdSpot.browse).length).toBeLessThanOrEqual(4);
+    expect(crowd.filter((v) => v.crowdSpot?.browse).length).toBeGreaterThan(1);
+    expect(crowd.every((v) => v.at === "t1")).toBe(true);
   });
 
   it("builds to 18 by 40 seconds, stays full and replaces departed cosmetics", () => {
@@ -153,30 +165,138 @@ describe("Rush Hour visitors", () => {
     expect(visitorCrowdStats().active).toBeGreaterThanOrEqual(CROWD_CAP - 2);
   });
 
-  it("spreads groups over different exhibits and staggers their walking", () => {
-    const second = newTank("other-rush", "small", "C");
+  it("reserves distinct first spots for small groups and staggers their door entry", () => {
+    seedVisitors(777);
+    const second = newTank("other-rush", "small", "B");
     second.fish = [{ id: "other-fish", species: "clownfish" }];
     setGame({ model: { ...model(), tanks: [...model().tanks, second] } });
     rushAt();
     visitorsTick(0);
-    const first = rt.visitors.filter((v) => v.cosmetic);
-    const target = first[0].plan[0];
-    expect(first.every((v) => v.plan[0] === target)).toBe(true);
-    rushAt(82);
-    visitorsTick(0);
-    const secondGroup = rt.visitors.filter((v) => v.cosmetic && !first.includes(v));
-    expect(secondGroup.length).toBeGreaterThanOrEqual(3);
-    expect(secondGroup.every((v) => v.plan[0] !== target)).toBe(true);
-    expect(new Set(first.map((v) => v.step)).size).toBe(first.length);
-    const positions = first.map((v) => ({ x: v.x, z: v.z }));
+    let group = rt.visitors.filter((v) => v.cosmetic && v.crowdGroup === rt.visitors.find((v) => v.cosmetic)?.crowdGroup);
+    for (let elapsed = 3; group.length < 2 && elapsed < 30; elapsed += 3) {
+      const previous = new Set(rt.visitors.map((v) => v.id));
+      rushAt(RUSH_SECONDS - elapsed);
+      visitorsTick(0);
+      const arrivals = rt.visitors.filter((v) => v.cosmetic && !previous.has(v.id));
+      for (const v of arrivals) {
+        const members = arrivals.filter((other) => other.crowdGroup === v.crowdGroup);
+        if (members.length > 1) { group = members; break; }
+      }
+    }
+    expect(group.length).toBeGreaterThanOrEqual(2);
+    expect(group.length).toBeLessThanOrEqual(3);
+    expect(new Set(group.map((v) => v.at)).size).toBe(1);
+    expect(group.every((v) => v.crowdSpot)).toBe(true);
+    expect(new Set(group.map((v) => v.crowdSpot!.id)).size).toBe(group.length);
+    for (let a = 0; a < group.length; a++) for (let b = a + 1; b < group.length; b++) {
+      expect(Math.hypot(group[a].crowdSpot!.x - group[b].crowdSpot!.x, group[a].crowdSpot!.z - group[b].crowdSpot!.z)).toBeGreaterThanOrEqual(0.7 - 1e-6);
+    }
+    expect(new Set(group.map((v) => v.step)).size).toBe(group.length);
     rt.time += 0.2;
     stepVisitors(0.1);
-    expect(first[0].moving).toBe(true);
-    expect(first[first.length - 1].moving).toBe(false);
+    expect(group[0].moving).toBe(true);
+    expect(group[group.length - 1].moving).toBe(false);
+    const positions = group.map((v) => ({ x: v.x, z: v.z }));
     rt.time += 1;
     stepVisitors(0.1);
-    const distances = first.map((v, i) => Math.hypot(v.x - positions[i].x, v.z - positions[i].z));
-    expect(new Set(distances).size).toBeGreaterThan(1);
+    expect(new Set(group.map((v, i) => Math.hypot(v.x - positions[i].x, v.z - positions[i].z))).size).toBeGreaterThan(1);
+  });
+
+  for (const tankCount of [1, 2]) {
+    it(`keeps a settled 15-person rush separated, safe and progressing with ${tankCount} tank(s)`, () => {
+      seedVisitors(777);
+      if (tankCount === 2) {
+        const second = newTank("second-crowd-tank", "small", "B");
+        second.fish = [{ id: "second-crowd-fish", species: "clownfish" }];
+        setGame({ model: { ...model(), tanks: [...model().tanks, second] } });
+      }
+      const journeys = new Map<string, { first: number; looks: number; travelled: number; x: number; z: number; state: string; destinations: Set<string> }>();
+      let overlapSum = 0, samples = 0, worstOverlap = 0;
+      for (let frame = 0; frame <= 75 * 30; frame++) {
+        const elapsed = frame / 30;
+        rt.time += 1 / 30;
+        if (frame % 30 === 0) rushAt(RUSH_SECONDS - elapsed);
+        sampleVisitorCrowdFrame(1 / 60, true);
+        stepVisitors(1 / 30);
+        visitorsTick(1 / 30);
+        for (const v of rt.visitors) {
+          if (!v.cosmetic || v.state === "leave" || v.state === "gone") continue;
+          let journey = journeys.get(v.id);
+          if (!journey) {
+            journey = { first: elapsed, looks: 0, travelled: 0, x: v.x, z: v.z, state: "", destinations: new Set() };
+            journeys.set(v.id, journey);
+          }
+          journey.travelled += Math.hypot(v.x - journey.x, v.z - journey.z);
+          journey.x = v.x; journey.z = v.z;
+          if (v.state === "look" && journey.state !== "look") journey.looks++;
+          journey.state = v.state;
+          if (v.at) journey.destinations.add(v.at);
+          if (insideRoom(v)) expect(crowdWalkable(v.x, v.z, model().tanks, true)).toBe(true);
+          if (v.state === "look") expect(insideRoom(v)).toBe(true);
+        }
+        if (elapsed >= 40 && frame % 30 === 0) {
+          const stats = visitorCrowdStats();
+          expect(stats.cosmetic).toBe(CROWD_EXTRA);
+          overlapSum += stats.overlapPairs;
+          worstOverlap = Math.max(worstOverlap, stats.overlapPairs);
+          samples++;
+        }
+      }
+      expect(overlapSum / samples).toBeLessThan(0.5);
+      expect(worstOverlap).toBeLessThanOrEqual(3);
+      const settled = [...journeys.values()].filter((journey) => journey.first <= 30);
+      expect(settled.length).toBeGreaterThanOrEqual(CROWD_EXTRA);
+      expect(settled.every((journey) => journey.looks >= 2 && journey.travelled > 3)).toBe(true);
+      if (tankCount === 2) expect(settled.some((journey) => journey.destinations.size === 2)).toBe(true);
+    });
+  }
+
+  it("lets members of an arrival unit choose different later destinations", () => {
+    seedVisitors(777);
+    const otherTanks = [newTank("crowd-b", "small", "B"), newTank("crowd-c", "small", "C")];
+    otherTanks.forEach((tank, i) => { tank.fish = [{ id: `crowd-fish-${i}`, species: "clownfish" }]; });
+    setGame({ model: { ...model(), tanks: [...model().tanks, ...otherTanks] } });
+    const firstTargets = new Map<string, string>();
+    const groups = new Map<string, Set<string>>();
+    let diverged = false;
+    const destinations = new Set<string>();
+    for (let frame = 0; frame < 90 * 30; frame++) {
+      rt.time += 1 / 30;
+      if (frame % 30 === 0) rushAt(Math.max(1, RUSH_SECONDS - frame / 30));
+      stepVisitors(1 / 30);
+      visitorsTick(1 / 30);
+      for (const v of rt.visitors) if (v.cosmetic && v.crowdGroup && v.at) {
+        if (!firstTargets.has(v.id)) firstTargets.set(v.id, v.at);
+        destinations.add(v.at);
+        const members = groups.get(v.crowdGroup) ?? new Set<string>();
+        members.add(v.id);
+        groups.set(v.crowdGroup, members);
+      }
+      for (const members of groups.values()) {
+        if (members.size < 2) continue;
+        const live = rt.visitors.filter((v) => members.has(v.id));
+        if (live.some((v) => v.at !== firstTargets.get(v.id)) && new Set(live.map((v) => v.at)).size > 1) diverged = true;
+      }
+    }
+    expect(destinations).toEqual(new Set(["t1", "crowd-b", "crowd-c"]));
+    for (const members of groups.values()) expect(new Set([...members].map((id) => firstTargets.get(id))).size).toBe(1);
+    expect(diverged).toBe(true);
+  });
+
+  it("reports close standing pairs on demand while excluding seated and outside visitors", () => {
+    const first = spawnVisitor("adult", null);
+    const second = spawnVisitor("child", null, { cosmetic: true });
+    const seated = spawnVisitor("adult", request, { atBench: true });
+    const outside = spawnVisitor("adult", null);
+    Object.assign(first, { x: 0, z: 0.5, state: "look", path: [] });
+    Object.assign(second, { x: 0.3, z: 0.5, state: "walk", path: [] });
+    Object.assign(seated, { x: 0.1, z: 0.5 });
+    Object.assign(outside, { x: -7, z: 0.5 });
+    expect(visitorCrowdStats().overlapPairs).toBe(1);
+    expect(visitorCrowdStats().closestPairDistance).toBeCloseTo(0.3);
+    second.x = 1;
+    expect(visitorCrowdStats().overlapPairs).toBe(0);
+    expect(visitorCrowdStats().closestPairDistance).toBeCloseTo(1);
   });
 
   it("reduces cosmetics only after their look, preserving requests and scripts", () => {
@@ -240,7 +360,7 @@ describe("Rush Hour visitors", () => {
     expect(rt.visitors.length).toBeLessThanOrEqual(CROWD_CAP);
   });
 
-  it("tours the open Gallery and Atrium as well as the halls, excluding closed rooms and the tunnel", () => {
+  it("chooses open Gallery and Atrium destinations on demand, excluding closed rooms and the tunnel", () => {
     const m = model();
     const gallery = newTank("gallery-rush", "cylinder", "F");
     const atrium = newTank("atrium-rush", "reef", "I");
@@ -251,14 +371,18 @@ describe("Rush Hour visitors", () => {
     setGame({ model: { ...m, tanks: [...m.tanks, gallery, atrium, tunnel], progress: { ...m.progress, galleryOpen: true, atriumOpen: true, tunnelOpen: true } } });
     rushAt();
     visitorsTick(0);
-    const v = rt.visitors.find((visitor) => visitor.cosmetic)!;
-    expect(v.plan).toEqual(expect.arrayContaining(["t1", gallery.id, atrium.id]));
-    expect(v.plan).not.toContain(tunnel.id);
+    rushAt(1);
+    visitorsTick(0);
+    const crowd = rt.visitors.filter((visitor) => visitor.cosmetic);
+    expect(crowd.every((v) => v.plan.length === 0)).toBe(true);
+    expect(new Set(crowd.map((v) => v.at))).toEqual(new Set(["t1", gallery.id, atrium.id]));
     resetRuntime();
     resetVisitors();
     setGame({ model: { ...model(), progress: { ...model().progress, galleryOpen: false, atriumOpen: false } } });
     visitorsTick(0);
-    expect(rt.visitors.find((visitor) => visitor.cosmetic)!.plan).toEqual(["t1"]);
+    const v = rt.visitors.find((visitor) => visitor.cosmetic)!;
+    expect(v.plan).toEqual([]);
+    expect(v.at).toBe("t1");
   });
 
   it("defensively prevents cosmetic requests and help rewards while ordinary tips still pay", async () => {

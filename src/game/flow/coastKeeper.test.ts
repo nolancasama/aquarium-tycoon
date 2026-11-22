@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearCoast, stepCoast } from "../coast/coastRuntime";
 import { CLEAN_SHOTS, cleanShotAt, keeperRt } from "../coast/keeper";
 import { COAST_HALL } from "../data/rooms";
+import { coastExhibitShot, COAST_VIEW_SECONDS } from "../coast/view";
 import { clean, feed, newModel, newTank } from "../logic/model";
 import { resetRuntime, rt } from "../runtime";
 import { getGame, model, setGame } from "../store";
@@ -52,6 +53,29 @@ afterEach(() => {
 });
 
 describe("penguin keeper care actions", () => {
+  it.each([1366 / 768, 390 / 844])("snaps the first arrival frame, then blends within the Coast at aspect %s", (aspect) => {
+    setGame({ coastRevealing: false });
+    Object.assign(rt.camera.pos, { x: -200, y: 80, z: 500 });
+    Object.assign(rt.camera.target, { x: -220, y: 0, z: 480 });
+    coastCameraTick(aspect, 0, true);
+    const initial = coastExhibitShot("penguins", aspect, false);
+    expect(rt.camera.shot).toEqual(initial);
+    Object.assign(rt.camera.pos, initial.pos);
+    Object.assign(rt.camera.target, initial.target);
+    setCoastUnderwater();
+    coastCameraTick(aspect, COAST_VIEW_SECONDS / 2);
+    expect(rt.camera.shot).not.toEqual(initial);
+    expect(rt.camera.shot).not.toEqual(coastExhibitShot("penguins", aspect, true));
+    coastCameraTick(aspect, COAST_VIEW_SECONDS / 2);
+    expect(rt.camera.shot).toEqual(coastExhibitShot("penguins", aspect, true));
+    setGame({ hall: 0 });
+    coastCameraTick(aspect, 0);
+    Object.assign(rt.camera.pos, { x: -200, y: 80, z: 500 });
+    setGame({ hall: COAST_HALL, coastUnderwater: false });
+    coastCameraTick(aspect, 0, true);
+    expect(rt.camera.shot).toEqual(initial);
+  });
+
   it("borrows a water/count framing and restores the selected lower gallery, including overlapping requests", () => {
     setGame({ coastUnderwater: true, coastRevealing: false });
     coastCameraTick(1366 / 768, 1);

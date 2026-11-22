@@ -252,9 +252,15 @@ function atriumRoute(from: Vec2, to: Vec2): Vec2[] {
   return [];
 }
 
+/** Shared viewing-face corners for the reef loop and cosmetic viewing rows. */
+export const REEF_VIEW_FACES: readonly Vec2[] = [
+  { x: 34.5, z: 1.25 }, { x: 34.5, z: -3.15 },
+  { x: 41.4, z: -3.15 }, { x: 41.4, z: 1.25 }
+];
+
 /** Walk all four viewing faces, keeping the secondary pads outside the loop. */
 export function reefLoop(from: Vec2, to: Vec2): Vec2[] {
-  const points = [{ x: 34.5, z: 1.25 }, { x: 34.5, z: -3.15 }, { x: 41.4, z: -3.15 }, { x: 41.4, z: 1.25 }, to];
+  const points = [...REEF_VIEW_FACES, to];
   const result: Vec2[] = [];
   let previous = from;
   for (const p of points) { result.push(...route(previous, p)); previous = p; }

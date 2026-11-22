@@ -1,5 +1,31 @@
 # Design Decisions
 
+## 2026-11-16 — Speaker pronunciation hints
+
+- **One speaker style everywhere** (`ui/NameSpeaker.tsx`): a 30 px round aqua
+  badge with sound waves. It replaces the 16 px, 55%-opacity icon on shop
+  pictures and is added to the Penguin/Dolphin info card ("🔊 Penguin ペンギン",
+  a 48 px button that speaks the species word, not the pet's possibly-Japanese name).
+- **Shop names stay hidden until tapped.** The request asked for the speaker
+  "beside the English name", but the counter shows no names on purpose: the
+  order ("A clownfish, please!") is the English the child must produce. The
+  badge sits on the picture corner instead.
+- **Discovery, without nagging:** "Tap the speaker to listen! / スピーカーを
+  タップして きいてみよう！" sits directly above the shop cards (first strip only)
+  and beside the info-card speaker. It shows at most 4 times and never again
+  once any speaker is tapped. Until then, badges bounce gently 3 times each time
+  they appear (the "new animals" reminder), then stay still. No modal, no
+  automatic speech. The hint replaces the separate first-time tooltip: the
+  shop cards scroll horizontally (overflow clips a floating tooltip), so one
+  inline hint does both jobs.
+- **Playback feedback:** orange badge with rippling waves until the utterance
+  ends. A grey crossed badge when speech can never play (no TTS, SFX volume 0);
+  the visible name still appears. The overlap rules from 2026-11-01 are unchanged.
+- **Storage:** `namePreviewUsed` / `nameHintViews` are device settings
+  (`at.settings.v1`, like `speakTipSeen`), not save data.
+- Not done: tank purchasing (no animal names on tank cards), Sanctuary (still
+  release-locked). The Tunnel shop uses the same cards, so it is covered.
+
 ## 2026-11-14 — Release of Penguin Coast and Dolphin Lagoon
 
 - **Release:** Penguin Coast and Dolphin Lagoon enter normal, saved gameplay.
@@ -2745,3 +2771,70 @@ owner's request). Decisions taken while building, with what was rejected:
   the full-size arrows apply (its bottom stays above the arrow band at 768 px);
   on compact layouts (< 1024 wide or < 700 tall) it stays just inboard of the
   64 px arrow. Verified clear of the keeper at 1366×768, 1024×768, 1024×600.
+
+## 2026-11-22 — Rush Hour cosmetic crowd distribution
+
+- Cosmetic visitors reserve cached viewing rows or shared room browse spots on
+  their live runtime records. Tank faces, furniture, door aprons, the entrance
+  lane and bench approaches remain clear; ordinary viewing spots are unchanged.
+  Viewing rows are widened and staggered, with depth neighbours avoided where
+  possible. Soft exhibit capacities direct additional visitors to room browse
+  spots facing the nearest stocked exhibit.
+- Arrivals use singles, pairs and families of three, with staggered door entry.
+  Each visitor chooses its next stop by exhibit occupancy and viewing capacity,
+  with mild preferences for the visible hall and nearby exhibits. Groups can
+  follow a peer to an adjacent spot or choose independently after their first stop.
+- Cosmetic movement uses bounded local steering and damped standing separation.
+  Ordinary and protected visitors count as obstacles. Safe routes are calculated
+  only at destination or stuck decisions; the separation loop allocates no objects.
+  Reactions, viewing times and occasional walking pauses vary independently.
+- Reservations, group metadata and motion timers are runtime-only and cleared on
+  departure, event completion and reset. Rush timing, budgets, questions, rewards,
+  saves and ordinary visitor seating retain their existing rules.
+- The existing test hook reports closest hall pair distance and pairs below
+  0.4 m on demand. Unit simulations cover one- and two-tank crowds; SHOTS=1 review
+  captures target Hall 1 with two tanks, Hall 1 with one tank and Ocean Hall under
+  `.tmp/rush-crowd-review/`.
+
+## 2026-11-22 — Area arrival cameras
+
+- Entering gameplay, or travelling into or out of a wing (hub, coast, lagoon,
+  sanctuary, tunnel), snaps position, look target and HUD lens offsets on the
+  destination's first rendered frame. Neighbouring indoor halls (Hall 1 ↔ Ocean
+  Hall ↔ Gallery ↔ Atrium) keep their deliberate sideways slide; snapping them
+  too was rejected in review as a regression of switchHall's design. The Penguin Coast shot
+  owner also skips its own blend on arrival, so it cannot feed an intermediate
+  travel position to the shared rig. Initial framing and existing fades stay
+  unchanged. Within-area view switches, visitor shots, celebrations and
+  intentional reveal/activity movement retain their existing camera paths.
+
+## 2026-11-22 — Penguin feeding corridor
+
+- Feeding reserves the existing land navigation route with a 1.17 m buffer.
+  Only birds in, or walking toward, the next 3 m yield; the keeper starts at
+  normal pace after the existing door opening. Each bird reserves a reachable
+  waiting point on its own side and waddles there with its normal turning,
+  speed and collision checks. Independent delays are bounded by 0.6 seconds.
+- Swimming continues. A planned haul-out into the local reservation is delayed
+  in the water. Feeding spots exclude the keeper's working and departure lane;
+  the return route is reserved during serving and released at the staff door.
+  Birds resume independently, preserving each three-fish meal.
+- Exceptional obstructions reroute after at most 1.5 seconds at a time, remember
+  rejected routes, and switch to safe nearby working positions after 4.5 seconds
+  of grace per leg. Dynamic navigation permits a separating first leg from a
+  nearby bird, while every actual step still checks geometry and bodies.
+- Deterministic coverage includes populations 1/3/5/6 (new games reach five;
+  legacy capacity is six), all four station slots with empty and fully occupied
+  decoration representatives, route/door blockers, converging feeding birds,
+  an immobile work-point blocker and six repeated feeds. At station slot 1,
+  measured keeper wait fell from 6.10/5.10/at least 99.20/at least 99.20 seconds
+  to 1.75 seconds for those populations; both dense baselines timed out at
+  100 seconds. Review frames and measurement scripts are in
+  `.tmp/coast-feeder-review/`. Serving poses, care maths and saves are unchanged.
+- Failed reroutes back off for 0.75 seconds. At six seconds of accumulated
+  waiting per trip leg, birds on the upcoming corridor are prompted to waddle
+  aside, relaxing destination reservations while preserving solid geometry;
+  the keeper continues slowly near birds with geometry still impassable.
+  After three seconds in forced mode, the keeper detours around a stuck bird,
+  using a 0.35 m contact gap only as a last resort. Static geometry is never
+  relaxed.
