@@ -19,7 +19,7 @@ const SAVE = {
   }
 };
 
-type Crowd = { active: number; cosmetic: number; tier: string; maxVisitors: number; reactionTimers: number; trackedCosmetics: number };
+type Crowd = { active: number; cosmetic: number; tier: string; maxVisitors: number; reactionTimers: number; trackedCosmetics: number; closestPairDistance: number | null; overlapPairs: number };
 const crowd = async (page: Page) => (await state(page) as unknown as { crowd: Crowd }).crowd;
 const rush = (page: Page) => hook<RushState>(page, "rushState");
 
@@ -52,16 +52,19 @@ test("a live rush fills the halls in groups, stays under the active cap and leav
     const loop = (t: number) => { w.__frames.push(t - last); last = t; requestAnimationFrame(loop); };
     requestAnimationFrame(loop);
   });
-  const samples: { t: number; active: number; cosmetic: number; max: number; tier: string }[] = [];
+  const samples: { t: number; active: number; cosmetic: number; max: number; tier: string; closestPairDistance: number | null; overlapPairs: number }[] = [];
   let lastCosmetic = 0;
   const t0 = Date.now();
   while ((await rush(page)).phase === "rush" && Date.now() - t0 < 120_000) {
     const c = await crowd(page);
-    samples.push({ t: Math.round((Date.now() - t0) / 1000), active: c.active, cosmetic: c.cosmetic, max: c.maxVisitors, tier: c.tier });
+    const t = Math.round((Date.now() - t0) / 1000);
+    samples.push({ t, active: c.active, cosmetic: c.cosmetic, max: c.maxVisitors, tier: c.tier, closestPairDistance: c.closestPairDistance, overlapPairs: c.overlapPairs });
     // Never above the cap of the active tier (leavers may still be walking out after a tier drop).
     expect(c.active).toBeLessThanOrEqual(CROWD_TIERS.good);
-    // Arrivals come in groups, not one by one or all at once.
+    // Independent singles, pairs and families arrive over time.
     if (c.cosmetic > lastCosmetic) expect(c.cosmetic - lastCosmetic).toBeLessThanOrEqual(8);
+    // Allow a brief crossing during movement, while rejecting sustained piles.
+    if (t >= 20 && c.cosmetic >= 6) expect(c.overlapPairs).toBeLessThanOrEqual(2);
     lastCosmetic = c.cosmetic;
     if (samples.length === 8) await shot(page, "crowd-full");
     await page.waitForTimeout(5000);
@@ -72,6 +75,9 @@ test("a live rush fills the halls in groups, stays under the active cap and leav
   console.log(JSON.stringify({ samples, fps: Math.round(1000 / mean), p95ms: Math.round(sorted[Math.floor(sorted.length * 0.95)]) }));
   // Ordinary visitors are off here; their 3 reserved places stay empty.
   const peak = Math.max(...samples.map((s) => s.cosmetic));
+  const settled = samples.filter((s) => s.t >= 20 && s.cosmetic >= 6);
+  expect(settled.length).toBeGreaterThan(0);
+  expect(settled.reduce((n, s) => n + s.overlapPairs, 0) / settled.length).toBeLessThanOrEqual(1);
   // Software rendering in CI is far below 30 fps: the governor must have noticed.
   if (1000 / mean < 20) expect(samples.at(-1)!.tier).not.toBe("good");
   // The governor may cut a slow software renderer to 12; it must still look busy.

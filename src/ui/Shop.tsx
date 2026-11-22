@@ -15,6 +15,7 @@ import { DecorPicture, FishPicture, LampPicture, TankPicture as ShapePicture } f
 import { Ja } from "./Talk";
 import "./DecorTray.css";
 import { NamePreview } from "./NamePreview";
+import { SpeakerHint } from "./NameSpeaker";
 
 type ShopReason = { en: string; ja: string };
 const needCoins = (n: number): ShopReason => ({ en: `Need ${n} more coins`, ja: `コインが あと ${n} まい ひつよう` });
@@ -39,13 +40,16 @@ function Price({ n, short }: { n: number | string; short: boolean }) {
  * Pico's fish counter: pictures and prices only (no names, no colour words).
  * The order itself is the English prompt underneath ("What color?").
  */
-function AnimalCards({ list, testid, title }: { list: SpeciesId[]; testid: string; title?: string }) {
+function AnimalCards({ list, testid, title, hint = true }: { list: SpeciesId[]; testid: string; title?: string; hint?: boolean }) {
   const model = useGame((s) => s.model);
   const shopItem = useMemo(() => nextStep(model)?.shopItem, [model]);
   const expansion = model.progress.stage >= EXPANSION_FROM;
   return (
     <div className={`shop-strip ui ${expansion ? "expansion-animal-strip" : ""}`} data-testid={testid}>
-      {expansion && title && <strong className="counter-title">{title}</strong>}
+      {(expansion && title) || hint ? <div className="counter-head">
+        {expansion && title && <strong className="counter-title">{title}</strong>}
+        {hint && <SpeakerHint />}
+      </div> : null}
       <div className={expansion ? "counter-cards" : "legacy-counter-cards"}>
       {list.map((s) => {
         const def = SPECIES[s];
@@ -112,7 +116,7 @@ export function AnimalShop() {
   }
   return <div className="animal-counter-groups">
     <AnimalCards list={ANIMAL_ORDER.filter((s) => SPECIES[s].counter === "animal" && !SPECIES[s].habitat.includes("sharks"))} testid="animal-shop" title="Sea animals うみの いきもの" />
-    <AnimalCards list={ANIMAL_ORDER.filter((s) => SPECIES[s].counter === "jelly")} testid="jellyfish-shop" title="Jellyfish クラゲ" />
+    <AnimalCards list={ANIMAL_ORDER.filter((s) => SPECIES[s].counter === "jelly")} testid="jellyfish-shop" title="Jellyfish クラゲ" hint={false} />
   </div>;
 }
 

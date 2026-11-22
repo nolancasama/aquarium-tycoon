@@ -56,6 +56,9 @@ export type VisitorState = "walk" | "look" | "sit" | "help" | "leave" | "gone";
 export interface VisitorRt {
   /** Rush crowds are visual only: no tips, requests or economy changes. */
   cosmetic?: boolean;
+  /** Cosmetic reservations live on people, never in a persistent occupancy table. */
+  crowdSpot?: { id: string; x: number; z: number; room: number; browse: boolean };
+  crowdGroup?: string;
   id: string;
   type: VisitorType;
   x: number;

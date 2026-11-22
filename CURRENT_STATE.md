@@ -1,5 +1,53 @@
 # Current State
 
+## Penguins yield to the keeper (2026-11-22, uncommitted, accepted)
+
+Codex via router (3 runs: build, wait-cap back-off, detour fallback specified
+by Claude). DESIGN_DECISIONS "2026-11-22 — Penguins yield to the keeper".
+`src/game/coast/corridor.ts` progressive corridor (lookahead ahead of the
+keeper), reserved waiting spots, staggered waddle-aside, haul-out guard,
+station exit zone; `keeper.ts` reroute back-off 0.75 s, forced yield at 6 s,
+detour around a pinned penguin after 3 more s (contact gap 0.35 m last
+resort; static geometry never relaxed). Measured keeper wait 6.1/5.1/>=99 s ->
+1.75 s. Verified: typecheck, unit 1013, build, coast + camera e2e 13/13,
+frames `.tmp/coast-feeder-review/` judged by Claude. Unverified: watching a
+live feed in motion on a Chromebook.
+
+## Area arrival camera snap (2026-11-22, uncommitted, accepted)
+
+Codex via router; Claude narrowed the rule in review. DESIGN_DECISIONS
+"2026-11-22 — Area arrival cameras". `game/cameraArrival.ts` snaps on entering
+the game and on travel into/out of a wing (hub, coast, lagoon, sanctuary,
+tunnel); neighbouring indoor halls keep their slide. Root cause of the coast
+pan: `coastCameraTick` blended from the previous area's camera; it now skips the
+blend on arrival. Verified: unit tests, typecheck, build;
+`tests/e2e/coast-camera-arrival.spec.ts` samples the camera every frame
+(0 m travel on visible frames, hall->coast and hub->coast, 1366x768 and
+390x844; known-bad without the fix: 153 m / 99 m; indoor control slides 8 m);
+coast + hub e2e 15/15. Frames `.tmp/coast-camera-review/`.
+
+## Rush Hour crowd distribution (2026-11-22, uncommitted, accepted)
+
+Codex via router (2 runs), reviewed by Claude. DESIGN_DECISIONS "2026-11-22 —
+Rush Hour crowd distribution". Cosmetic crowd only: reserved viewing spots per
+tank (two staggered rows) + room browse spots (`src/game/rush/crowdSpots.ts`),
+per-visitor destination choice with soft tank capacity, mostly single/pair
+arrivals, cosmetic-only separation in `stepVisitors`, overlap metric in
+`visitorCrowdStats()`. Caps 18/14/12, timing, questions, coins unchanged.
+Verified: typecheck, unit 989, build, `rush-crowd` + `rush` e2e 7/7 (overlap
+pairs 0 in 21/22 samples), frames `.tmp/rush-crowd-review/` (two tanks, one
+tank, Ocean Hall) judged by Claude. Unverified: Chromebook fps, live motion.
+
+## Speaker pronunciation hints (2026-11-16, uncommitted)
+
+Built directly by Claude (no router). DESIGN_DECISIONS "2026-11-16 — Speaker
+pronunciation hints". Shared `ui/NameSpeaker.tsx` (hook, badge, hint) used by
+shop `NamePreview` and `AnimalNamePanel`; device settings `namePreviewUsed`,
+`nameHintViews`. Verified: typecheck, unit 979/979, build, Playwright
+`speaker-hint` 4/4, `name-preview` 7/7, layout/nav-layout/guide 16/16 (one
+guide test flaked once on a 3D tank click, passed 2/2 on rerun). Still
+untested: real Chromebook touch and real TTS voices.
+
 ## Hub tank, penguin purchases, five cleaners, fast swims, Lagoon High Jump (2026-11-14, LIVE)
 
 Built directly by Claude (owner asked: no router). Decisions: DESIGN_DECISIONS

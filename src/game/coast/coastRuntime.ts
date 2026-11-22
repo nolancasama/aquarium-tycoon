@@ -49,7 +49,7 @@ const crewSlots = UPPER_CLEANERS.map(() => ({ x: 0, z: 0, r: CREW_RADIUS }));
 const crewLive: { x: number; z: number; r: number }[] = [];
 function makeContext(h: CoastHabitat): MoveCtx { return {
   time: 0, landItems: [], toy: null, restSpots: [], movers: peerLists[h],
-  ...(h === "penguins" ? { staff: staffBody, crew: crewLive } : {}),
+  ...(h === "penguins" ? { staff: staffBody, crew: crewLive, corridor: keeperRt.feed.corridor } : {}),
   onEvent: (_m: Mover, kind: Parameters<NonNullable<MoveCtx["onEvent"]>>[1]) => {
     if (kind === "eatFish" && coastRt.stationFood) coastRt.stationFood.fish = Math.max(0, coastRt.stationFood.fish - 1);
     if (kind === "enterWater") coastRt.entries[h]++;
@@ -262,7 +262,7 @@ export function feedCoast(model: Model, h: CoastHabitat) {
     const items = habitatCtx(model, h).landItems;
     // Reserve the keeper's working spot through the departure, including birds already on land.
     if (keeperRt.feed.phase !== "idle") items.push({ x: keeperRt.feed.x, z: keeperRt.feed.z, r: KEEPER_CLEARANCE });
-    const spots = stationSpots(ex, fs, animals.length, items);
+    const spots = stationSpots(ex, fs, animals.length, items, keeperRt.feed.corridor);
     coastRt.stationFood = { slot: feeder.slot, fish: Math.min(spots.length, animals.length) * 3, fedAt: coastRt.time };
     animals.forEach((a, i) => {
       a.m.feeding = undefined;

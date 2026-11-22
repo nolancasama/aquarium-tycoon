@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { canNameAnimal, saveSelectedAnimalName, type NamingArea } from "../game/flow/animalNames";
 import { animalName } from "../game/logic/animalNames";
 import { setGame, useGame } from "../game/store";
+import { SpeakerBadge, SpeakerHint, useNameSpeaker } from "./NameSpeaker";
 import "./AnimalNamePanel.css";
 
 function NameInput({ name, onClose }: { name: string; onClose: () => void }) {
@@ -41,6 +42,23 @@ function NameInput({ name, onClose }: { name: string; onClose: () => void }) {
   );
 }
 
+/** The species word (not the pet name, which may be Japanese) with the shared speaker. */
+function SpeciesLine({ area }: { area: NamingArea }) {
+  const word = area === "coast" ? "Penguin" : "Dolphin";
+  const { playing, silenced, play } = useNameSpeaker(word);
+  return (
+    <div className="animal-species">
+      <button type="button" className="animal-species-speaker" aria-label={`Hear: ${word}`} data-testid="animal-species-speaker"
+        onClick={(e) => { e.stopPropagation(); play(); }}>
+        <SpeakerBadge playing={playing} silenced={silenced} size={36} />
+        <span className="animal-species-word">{word}</span>
+        <small lang="ja">{area === "coast" ? "ペンギン" : "イルカ"}</small>
+      </button>
+      <SpeakerHint className="side" />
+    </div>
+  );
+}
+
 function SelectedAnimal({ area, id }: { area: NamingArea; id: string }) {
   const name = useGame((s) => animalName(s.model, area, id));
   const [editing, setEditing] = useState(false);
@@ -48,7 +66,7 @@ function SelectedAnimal({ area, id }: { area: NamingArea; id: string }) {
   const close = () => { setEditing(false); nameButton.current?.focus(); };
   return (
     <section className="animal-name-panel panel ui" aria-label="Selected animal" data-testid="animal-name-panel" data-animal-id={id}>
-      <small>{area === "coast" ? "Penguin / ペンギン" : "Dolphin / イルカ"}</small>
+      <SpeciesLine area={area} />
       <div><strong data-testid="animal-selected-name">{name}</strong>
         <button className="secondary" ref={nameButton} onClick={() => setEditing(true)} data-testid="animal-name-open">Name / なまえ</button>
         <button className="secondary animal-name-close" aria-label="Close animal info" onClick={() => setGame({ animalSelection: null })}>×</button>
