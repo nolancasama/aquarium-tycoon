@@ -2838,3 +2838,42 @@ owner's request). Decisions taken while building, with what was rejected:
   After three seconds in forced mode, the keeper detours around a stuck bird,
   using a 0.35 m contact gap only as a last resort. Static geometry is never
   relaxed.
+
+## 2026-11-28 — Machine-wide browser testing workflow
+
+- Adopted the accepted Magic Stationery testing kit unchanged in
+  `tests/support/`: machine-wide queue/lock, build identity check, renderer
+  probe and run records in `.tmp/test-runs.jsonl`. Browser npm scripts build
+  inside the lock, including external/dev mode and the existing shots tool.
+- Hardware Chromium is now the default (`channel: "chromium"`); SwiftShader
+  requires `CB_SWIFTSHADER=1` or `e2e:compat`. Retained 1366 x 768 at scale 1,
+  the 240-second default timeout, longer spec timeouts, CI retry, traces,
+  failure screenshots and spec-specific touch settings. Slow historical
+  software-rendering runs do not justify reducing gameplay timeouts here.
+- Preview uses registered port 4177, worktrees 4277, with `PREVIEW_PORT`
+  override. `BASE_URL` and `e2e:dev` retain external-server support; explicit
+  external servers skip local build identity comparison.
+- Added functional, visual, perf and soak projects. Moved only
+  `rush-visual.spec.ts` from e2e to visual: it exists to capture crowd,
+  awards and cabinet evidence. Selecting the visual tier enables its captures.
+  Functional screenshot, geometry and draw-call checks stay in e2e.
+  `rush-crowd.spec.ts` stays functional because it checks arrivals, caps,
+  overlap, governor behavior, rewards and cleanup, despite logging FPS.
+  No perf-only spec exists to move; perf and soak are currently empty.
+- Added the testing map and workflow rules to AGENTS.md. One worker remains
+  the default; `PW_WORKERS=2` is not eligible without a recorded qualifying
+  benchmark. Accepted 2026-11-28: Tier 1 (`npm run e2e`, 104 tests) 103 passed + 1 failed in 1336 s (22.2 min), 1 worker, avg machine CPU 46.1%, GTX 1080. The failure (`speaker-hint.spec.ts` "Dolphin Lagoon info card speaks the species word", timed out waiting for the lagoon) passed alone on both the GPU and SwiftShader: a load/order-dependent flake, not caused by the migration. Watch it.
+- Kit self-tests passed 7/7. Typecheck initially rejected the kit's explicit
+  .ts imports; enabled `--allowImportingTsExtensions` in the existing no-emit
+  build/typecheck commands instead of editing the kit or tsconfig.
+- Rejected alternative: SwiftShader as a Chromebook proxy. It does not model
+  school hardware; FPS on this PC is a desktop benchmark, while real
+  Chromebook performance remains unmeasured. Historical SwiftShader evidence
+  remains historical, and renderer changes do not approve new visual baselines.
+- No gameplay/production source or acceptance state machine changes.
+  Existing read-only gameplay state is `window.__at.state()`; the kit's
+  holder/ticket records expose lock state. Full functional acceptance belongs
+  to the controller and is not claimed by this migration.
+- The optional audio smoke check queued behind other projects and was cancelled
+  before acquiring the lock. It started no build, browser or preview; renderer
+  verification and the project browser run record await controller acceptance.

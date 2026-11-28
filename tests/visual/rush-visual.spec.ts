@@ -2,9 +2,9 @@ import { expect, test, type Page } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
 import { newRushState } from "../../src/game/rush/types";
-import { afterOpeningLine, boot, cameraStill, hook, playing, shot, state } from "./helpers";
+import { afterOpeningLine, boot, cameraStill, hook, playing, shot, state } from "../e2e/helpers";
 
-// Visual capture only (SHOTS=1): the rush crowd, the awards panel and the cabinet with rewards.
+// Visual tier captures: the rush crowd, the awards panel and the cabinet with rewards.
 const SAVE = {
   v: 3,
   model: {
@@ -59,7 +59,6 @@ async function crowdReviewShot(page: Page, name: string, hall: 0 | 1) {
     const minX = hall === 0 ? -6 : 6;
     return s.visitors.filter((v) => v.cosmetic && v.state !== "gone" && v.state !== "leave" && v.x > minX && v.x < minX + 12 && v.z > -4 && v.z < 4).length;
   }, { timeout: 75_000, message: "live crowd has reached the photographed hall" }).toBeGreaterThanOrEqual(6);
-  await page.waitForTimeout(5000);
   await cameraStill(page);
   expect((await hook<{ phase: string }>(page, "rushState")).phase).toBe("rush");
   const dir = path.join(process.cwd(), ".tmp", "rush-crowd-review");
@@ -68,7 +67,7 @@ async function crowdReviewShot(page: Page, name: string, hall: 0 | 1) {
 }
 
 test.beforeEach(() => {
-  test.skip(process.env.SHOTS !== "1", "Visual review captures run only with SHOTS=1");
+  process.env.SHOTS = "1";
 });
 
 test("rush crowd with two tanks, awards panel and cabinet", async ({ page }) => {
@@ -79,8 +78,10 @@ test("rush crowd with two tanks, awards panel and cabinet", async ({ page }) => 
   await shot(page, "visual-awards");
   await page.getByTestId("rush-awards-close").click();
   await startRush(page);
+  // timed-mechanic: capture crowd arrivals nine seconds into the rush.
   await page.waitForTimeout(9000);
   await shot(page, "visual-crowd-9s");
+  // timed-mechanic: capture the same crowd twelve seconds later.
   await page.waitForTimeout(12000);
   await shot(page, "visual-crowd-21s");
   await crowdReviewShot(page, "hall-two-tanks", 0);

@@ -1,5 +1,26 @@
 # Current State
 
+## Testing workflow migration (2026-11-28, acceptance pending)
+
+Accepted machine-wide kit copied unchanged into `tests/support/`. Browser npm
+scripts acquire the machine-wide lock before building; default hardware Chromium,
+one worker, renderer logging and current-build identity check. Ports: 4177,
+worktrees 4277; `PREVIEW_PORT` overrides. `BASE_URL` external-server mode and
+`e2e:dev` remain supported. See AGENTS.md for scripts and the test map.
+
+Functional: `tests/e2e/`; visual: `tests/visual/` (moved capture-only
+`rush-visual.spec.ts`); perf/soak projects currently empty. Behavioral specs
+that also save images, crowd behavior and draw-call checks remain functional.
+`tests/capture-reef-deck.mjs` and `tests/coast-capture.mjs` are unchanged
+standalone visual tools. `PW_WORKERS=2` is not yet eligible: no benchmark recorded.
+
+Kit self-tests: 7/7 pass. Typecheck: pass with the explicit .ts-import flag on
+existing no-emit commands. Full functional acceptance is pending with the controller.
+One optional audio smoke check was queued, then cancelled before acquisition
+because other projects' runs held/preceded it. No browser or preview started;
+renderer verification and this project's browser run record remain pending.
+Accepted 2026-11-28: Tier 1 (`npm run e2e`, 104 tests) 103 passed + 1 failed in 1336 s (22.2 min), 1 worker, avg machine CPU 46.1%, GTX 1080. The failure (`speaker-hint.spec.ts` "Dolphin Lagoon info card speaks the species word", timed out waiting for the lagoon) passed alone on both the GPU and SwiftShader: a load/order-dependent flake, not caused by the migration. Watch it. Real Chromebook performance is unmeasured.
+
 ## Penguins yield to the keeper (2026-11-22, uncommitted, accepted)
 
 Codex via router (3 runs: build, wait-cap back-off, detour fallback specified
@@ -219,8 +240,9 @@ Lagoon deck, bigger Penguin Coast". Built by Codex in four worktrees
 - Vitest fails in Git Bash here; run tests from **PowerShell**.
 - Unit tests time out (5 s) only while other runs load the CPU; judge the
   suite on an idle machine.
-- Playwright reuses any server on port 4177: serve a fresh build on its own
-  port and set `BASE_URL`.
+- Playwright verifies a reused preview against this checkout's current build
+  on port 4177 (4277 in worktrees). Set `BASE_URL` for an explicit external
+  server; that mode intentionally skips the local build identity check.
 
 ## Navigation, hub, Penguin Coast and Lagoon improvements (2026-11-11)
 
@@ -931,8 +953,9 @@ objective expansion/keyboard and viewport-centering checks, existing touch
 layouts, saves, mic fallback, both spoken/tapped playthroughs and Levels 6–8.
 The full-loop performance check measures 60 draw calls / 39.7k triangles.
 
-On this Windows host, Playwright's automatic preview-server shutdown can stall.
-Run the production preview separately and set `BASE_URL` for the browser suite.
+Historical Windows preview-server shutdown stalls were observed. The current
+locked workflow owns preview startup/shutdown; `BASE_URL` still supports an
+explicit external server, whose owner must stop it after the run.
 
 ## Status
 **Phase 1 (the vertical slice) is complete and tested.** A new player can start,
@@ -1021,8 +1044,9 @@ approach frames, the trophy from front/side/rear.
 - **Scene / UI:** `src/scene/` (room, tanks with water/fish/decor shaders,
   visitors, Pico, effects, markers, camera), `src/ui/` (HUD, prompts, shops,
   screens, settings).
-- **Tests:** `tests/e2e/` — `loop`, `speech`, `fallback`, `save`, `requests`,
-  `layout`, `phase2`, `guide`, `visitors` (+ `flows.ts`, `helpers.ts`, `stubs.ts`). README lists what each covers.
+- **Tests:** functional `tests/e2e/`, capture-only `tests/visual/`, with
+  perf/soak projects reserved. AGENTS.md maps all specs to coverage and source
+  areas; `tests/support/` contains the accepted testing kit.
 - **Scripts:** `scripts/shots.mjs` (real-speed scenes), `scripts/peek.mjs`
   (Speak-mode prompt states), `scripts/visual.mjs` (deterministic before/after
   art captures + perf.json). All need a server on 5320 (`npx vite --port 5320`).
@@ -1032,7 +1056,7 @@ approach frames, the trophy from front/side/rear.
 
 ## Known Issues
 - Real speech recognition, TTS voices, audio levels and real Chromebook GPU
-  performance are untested (stubs and SwiftShader only).
+  performance are untested (speech stubs; historical SwiftShader captures).
 - `THREE.Clock` deprecation warning from R3F (harmless).
 - Playtime (~20–30 min to the trophy) is an estimate, not measured with children.
 - Visual polish judged from SwiftShader screenshots only; fps on a real
