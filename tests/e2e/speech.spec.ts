@@ -30,10 +30,19 @@ test("wrong speech never acts; the hint ladder; one utterance = one action; inte
   expect(s.prompt!.buttons).toBe(false);
   await expect(page.getByTestId("prompt-status")).toContainText("Try again");
 
-  // Miss 2: silence. The key words light up.
+  // Silence is not an attempt: nothing moves up the hint ladder.
   await say(page, null);
+  s = await waitFor(page, (x) => x.prompt?.status === "silent", 5_000, "silence");
+  expect(s.prompt!.misses).toBe(1);
+  await expect(page.getByTestId("prompt-status")).toContainText("マイクに向かって英語を話してみよう！");
+
+  // Miss 2: speech the recogniser could not transcribe. The key words light up.
+  await page.evaluate(() => { (window as never as { __speech: { unheard: boolean } }).__speech.unheard = true; });
+  await say(page, null);
+  await page.evaluate(() => { (window as never as { __speech: { unheard: boolean } }).__speech.unheard = false; });
   s = await waitFor(page, (x) => x.prompt?.misses === 2, 5_000, "miss 2");
   expect(s.prompt!.highlight).toBe(true);
+  await expect(page.getByTestId("prompt-status")).toContainText("うまく聞き取れなかったよ。もう一度言ってみよう！");
   await expect(page.locator("mark.key").first()).toBeVisible();
 
   // Miss 3: both colours at once is not an answer. The buttons become a rescue.

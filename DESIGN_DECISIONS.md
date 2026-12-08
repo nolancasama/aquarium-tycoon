@@ -2877,3 +2877,35 @@ owner's request). Decisions taken while building, with what was rejected:
 - The optional audio smoke check queued behind other projects and was cancelled
   before acquiring the lock. It started no build, browser or preview; renderer
   verification and the project browser run record await controller acceptance.
+
+## 2026-12-08 — Microphone spam no longer unlocks the answers
+
+- **Problem:** every listening session that ended without a match was a miss,
+  so pressing 🎤 / Space three times without speaking revealed the tap answers.
+- **Only genuine attempts count** (`src/audio/attempt.ts`, used by `micPress`):
+  a session with any transcript that is not accepted (wrong answer, two answers),
+  or credible speech without a transcript. Credible speech = the recogniser's
+  own `speechstart` AND, when the passive meter runs, ≥200 ms above
+  `ACTIVITY_RMS`. Requiring both keeps classroom noise alone from counting;
+  200 ms keeps short quiet answers ("Three!") counting. Without a meter the
+  recogniser decides alone. Each session counts at most once.
+- **Never counted:** silence/`no-speech`, start-then-stop, cancellation,
+  timeouts without speech, stale/duplicate callbacks (session token), network
+  or service errors, a dead mic (digital silence for ≥2 s).
+- **Technical fallback kept:** previously network misses doubled as the way out
+  for a broken connection. Now 3 consecutive technical failures (network, dead
+  mic) show the tap answers without touching `misses`. A silent session resets
+  that streak, so silence cannot reach it. Permission errors still block the mic
+  at once; Tap / Say + Tap settings are unchanged.
+- **Feedback:** silence → status `silent`, "マイクに向かって英語を話してみよう！";
+  credible speech without a transcript → a counted miss with
+  "うまく聞き取れなかったよ。もう一度言ってみよう！" (overload hint still wins
+  when clipping). Technical → status `retry`, "Let's try again!". No error
+  sound, no orange border, no cooldown for non-counted sessions. The two
+  Japanese lines are the owner's exact wording (they use kanji, unlike the
+  hiragana-forward UI text elsewhere).
+- **Debounce:** a stop press within 350 ms of the start is ignored (double tap);
+  starting always clears any leftover session first.
+- Rejected: counting sessions by meter activity alone (noise unlocks),
+  a cooldown after silent presses (punitive), a long minimum speaking time
+  (fails short answers), any external STT service.

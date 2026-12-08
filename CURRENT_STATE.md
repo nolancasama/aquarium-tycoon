@@ -1,5 +1,28 @@
 # Current State
 
+## Microphone spam fix (2026-12-08, LIVE)
+
+Built directly by Claude (owner asked). DESIGN_DECISIONS "2026-12-08 —
+Microphone spam no longer unlocks the answers". `src/audio/attempt.ts`
+classifies each listening session; `micPress` in `game/flow/ask.ts` counts a
+miss only for a wrong transcript or credible speech without a transcript
+(recogniser `speechstart` + ≥200 ms meter activity). Silence, cancels,
+stale/duplicate callbacks and technical errors never count; 3 consecutive
+technical failures (network, dead mic) show tap answers without a miss.
+New statuses `silent` / `retry`; stop presses within 350 ms of start ignored.
+E2E stub now fires `speechstart` and has `{ unheard: true }`.
+
+Verified (MacBook, ANGLE Metal Apple A18 Pro, 1 worker): typecheck; unit
+1030/1031 pass; the failure is `lagoon/tricks.test.ts` calf distance (fails identically
+on the untouched baseline on this Mac; passes in CI). Tier 1: all 105
+tests run across two runs (an interrupted full run, then the remainder); new spam spec
+known-bad on old code (30 misses) and passes on the fix. Failures, all
+pre-existing on the baseline: `tunnel.spec.ts` walk (stale `next` click),
+`feeding.spec.ts` 1366x768 strip (null boundingBox, 2/6 on baseline).
+Unverified, needs a real Lenovo 500e: Chrome's `speechstart` timing with
+quiet/slow speakers and classroom noise, the 200 ms threshold, and whether
+a ChromeOS-muted mic yields digital silence (dead-mic fallback).
+
 ## Testing workflow migration (2026-11-28, acceptance pending)
 
 Accepted machine-wide kit copied unchanged into `tests/support/`. Browser npm

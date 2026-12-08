@@ -73,6 +73,10 @@ export function PromptPanel() {
             : UI.tryAgain
         : p.status === "unclear"
           ? UI.unclear
+          : p.status === "silent"
+            ? UI.noSpeech
+          : p.status === "retry"
+            ? p.buttons ? UI.rescue : AUDIO.neutral
           : p.status === "wrong"
             ? UI.wrong
             : p.buttons && !mic
@@ -148,7 +152,7 @@ export function PromptPanel() {
                 {!touch && <kbd>SPACE</kbd>}
               </button>
             )}
-            {(mic || p.meterAvailable || p.status === "miss") && <MicMeter meter={promptMeter} hidden={p.meterAvailable === false} state={!mic ? "unavailable" : p.status === "correct" ? "recognised" : p.status === "listening" ? "listening" : p.status === "miss" || p.status === "unclear" ? "not-recognised" : "inactive"} />}
+            {(mic || p.meterAvailable || p.status === "miss") && <MicMeter meter={promptMeter} hidden={p.meterAvailable === false} state={!mic ? "unavailable" : p.status === "correct" ? "recognised" : p.status === "listening" ? "listening" : p.status === "miss" || p.status === "unclear" || p.status === "retry" ? "not-recognised" : "inactive"} />}
             <button className="speaker" onClick={() => void replay()} aria-label="Listen again" data-testid="replay">
               <Icon id="speaker" size={26} />
             </button>

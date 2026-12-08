@@ -23,6 +23,7 @@ interface Rec {
   onresult: ((e: RecEvent) => void) | null;
   onerror: ((e: { error: string }) => void) | null;
   onend: (() => void) | null;
+  onspeechstart: (() => void) | null;
   start(): void;
   stop(): void;
   abort(): void;
@@ -39,6 +40,8 @@ export interface ListenHandlers {
   /** Ranked alternatives of the latest result. */
   onResult(alternatives: string[], isFinal: boolean): void;
   onError(error: string): void;
+  /** The recogniser's own voice-activity detector heard speech (Chrome: speechstart). */
+  onSpeech?(): void;
   /** Called exactly once when the session is over. */
   onEnd(): void;
 }
@@ -82,6 +85,9 @@ export const recognition = {
     };
     rec.onerror = (e) => {
       if (!ended) h.onError(e.error);
+    };
+    rec.onspeechstart = () => {
+      if (!ended) h.onSpeech?.();
     };
     rec.onend = end;
     // Safety cap: some recognisers never fire onend.

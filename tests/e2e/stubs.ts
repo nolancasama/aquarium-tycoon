@@ -7,6 +7,7 @@
  *   { error: "not-allowed" }       -> a permission error
  *   { say: null }                  -> silence (no-speech)
  *   { say: "...", interimOnly: true } -> only an interim result, never a final one
+ *   { unheard: true }              -> speechstart, then the session ends with no transcript
  *   { delayMs: 1200 }              -> allow time for meter samples
  * Tests steer the local meter through window.__audio.mode:
  *   unavailable / denied / silent / normal / clipping
@@ -16,7 +17,7 @@
 export const BROWSER_STUBS = `
 (() => {
   const w = window;
-  w.__speech = { say: null, error: null, interimOnly: false, starts: 0 };
+  w.__speech = { say: null, error: null, interimOnly: false, unheard: false, starts: 0 };
   w.__audio = { mode: 'normal', permission: 'granted', permissionsAvailable: true, contextAvailable: true, requests: 0, stops: 0, activeTracks: 0, frames: 0 };
   w.__ttsSpoken = [];
   const synth = w.speechSynthesis;
@@ -42,11 +43,18 @@ export const BROWSER_STUBS = `
           this._finish();
           return;
         }
+        if (plan.unheard) {
+          this.onspeechstart && this.onspeechstart();
+          setTimeout(() => this._finish(), 700);
+          return;
+        }
         if (plan.say == null) {
           this.onerror && this.onerror({ error: 'no-speech' });
           this._finish();
           return;
         }
+        // Like Chrome: the recogniser's voice detector fires before any transcript.
+        this.onspeechstart && this.onspeechstart();
         if (plan.interimOnly) {
           const result = [{ transcript: String(plan.say) }];
           result.isFinal = false;

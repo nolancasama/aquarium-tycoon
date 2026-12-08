@@ -78,7 +78,7 @@ export interface PromptUi {
   firstPattern?: boolean;
   meaningRevealed?: boolean;
   answerMode?: AnswerMode;
-  micFeedback?: "quiet" | "overload" | "neutral";
+  micFeedback?: "quiet" | "overload" | "neutral" | "unheard";
   meterAvailable?: boolean;
   id: number;
   kind: "command" | "choice";
@@ -90,7 +90,8 @@ export interface PromptUi {
   frame: Frame | null;
   /** Tappable sentences (Tap mode, or the rescue after three misses). */
   choices: Choice[];
-  status: "ready" | "listening" | "miss" | "unclear" | "correct" | "wrong";
+  /** silent / retry: a session that was not the child's attempt (no miss counted). */
+  status: "ready" | "listening" | "miss" | "unclear" | "correct" | "wrong" | "silent" | "retry";
   heard: string;
   misses: number;
   buttons: boolean;

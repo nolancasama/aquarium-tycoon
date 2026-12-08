@@ -9,6 +9,7 @@ import { tts } from "../../audio/tts";
 import { audio } from "../../audio/audio";
 import { rt } from "../runtime";
 import { canMeterDuringRecognition, classifyMicAttempt, createMicLevel, markMicWorked } from "../../audio/micLevel";
+import { classifySpeechAttempt, TECH_FALLBACK_AFTER } from "../../audio/attempt";
 import { phrasePattern, type SentencePatternId } from "../logic/sentenceTeaching";
 import { meetPattern } from "./meaning";
 
@@ -38,10 +39,15 @@ useGame.subscribe((s, prev) => {
  *    please!"); whichever is said or tapped is the answer.
  *
  * One press of Space / 🎤 = one bounded listening session. A valid interim
- * result is accepted at once; a session that ends without a match is a miss.
+ * result is accepted at once. A session is a miss only when the child really
+ * tried: a wrong transcript, or credible speech (recogniser speechstart plus
+ * meter activity) that produced no transcript. Silence, cancelled presses and
+ * technical failures never count (see audio/attempt.ts), so pressing the mic
+ * without speaking cannot unlock the answers.
  * Miss 1: "Try again!" and the English is replayed slowly. Miss 2: the key
  * word is highlighted (with a picture clue). Miss 3: the choices become
- * tappable. Permission/hardware errors switch to tapping for the session.
+ * tappable. Permission/hardware errors switch to tapping for the session;
+ * three technical failures in a row (network, dead mic) show the taps too.
  */
 
 export interface AskRequest {
@@ -77,9 +83,18 @@ interface Active {
   done: boolean;
   stopListening: (() => void) | null;
   back: Mode;
+  /** The listening session whose callbacks may still act; older ones are stale. */
+  session: number;
+  startedAt: number;
+  /** Consecutive technical failures (network, dead signal): never the child's misses. */
+  techFails: number;
 }
 
+/** Presses this soon after a start are a double tap, not a new intent. */
+export const MIC_DEBOUNCE_MS = 350;
+
 let active: Active | null = null;
+let sessionSeq = 0;
 let promptId = 1;
 let rng = makeRng(Date.now() % 100000);
 
@@ -168,7 +183,7 @@ export function ask(req: AskRequest): Promise<PhraseId | null> {
   const back: Mode = g.mode === "busy" ? "busy" : "play";
   setGame({ prompt, mode: "ask", line: null });
   return new Promise((resolve) => {
-    active = { req, resolve, done: false, stopListening: null, back };
+    active = { req, resolve, done: false, stopListening: null, back, session: 0, startedAt: -Infinity, techFails: 0 };
     void readOpening(req, prompt.id);
   });
 }
@@ -264,8 +279,10 @@ export function micPress() {
   const a = active;
   const p = getGame().prompt;
   if (!a || a.done || !p || p.status === "correct") return;
+  const now = performance.now();
   if (p.status === "listening") {
-    a.stopListening?.();
+    // A double tap must not start and immediately stop a session.
+    if (now - a.startedAt >= MIC_DEBOUNCE_MS) a.stopListening?.();
     return;
   }
   if (!micUsable()) {
@@ -273,20 +290,32 @@ export function micPress() {
     return;
   }
   tts.cancel();
+  const session = ++sessionSeq;
+  a.session = session;
+  a.startedAt = now;
+  // Never two sessions: a leftover one ends as stale (its callbacks no longer act).
+  const leftover = a.stopListening;
+  a.stopListening = null;
+  leftover?.();
+  const current = () => active === a && !a.done && a.session === session;
   const judgeIds = a.req.judge ?? (a.req.kind === "choice" ? a.req.options : [a.req.options[0]]);
   const speechOptions = judgeIds.map((id) => PHRASES[id]);
   let last: Judgement = { kind: "none", heard: "" };
   let hard = false;
   let ended = false;
+  let heard = false;
+  let speechStarted = false;
+  const errors: string[] = [];
   const settingMode = answerMode(getGame().settings);
   audio.setListening(true);
   audio.play("micOn");
   update({ status: "listening", heard: "", reading: false, wrongId: null, micFeedback: undefined, meterAvailable: undefined });
-  a.stopListening = recognition.listen(
+  const stop = recognition.listen(
     {
       onResult(alts) {
-        if (a.done) return;
+        if (ended || !current()) return;
         markMicWorked();
+        if (alts.some((t) => t.trim())) heard = true;
         const j = judgeSpeech(alts, speechOptions);
         if (alts[0]) update({ heard: alts[0] });
         if (j.kind === "match" && accepted(j.id)) {
@@ -295,43 +324,72 @@ export function micPress() {
         }
         last = j;
       },
+      onSpeech() {
+        speechStarted = true;
+      },
       onError(err) {
         if (HARD_ERRORS.has(err)) hard = true;
+        else errors.push(err);
       },
       onEnd() {
+        if (ended) return;
         ended = true;
+        if (a.session !== session) return;
         const summary = promptMeter.stop();
         audio.setListening(false);
         if (a.done) return;
         a.stopListening = null;
         audio.play("micOff");
-        miss(last, hard, classifyMicAttempt(summary));
+        if (hard) {
+          blockMic();
+          return;
+        }
+        const kind = classifySpeechAttempt({ heard, speechStarted, errors, summary });
+        if (kind === "answer") miss(last, classifyMicAttempt(summary));
+        else if (kind === "unheard") miss(last, classifyMicAttempt(summary) === "overload" ? "overload" : "unheard");
+        else notCounted(kind);
       }
     },
     7000
   );
+  // listen() can end synchronously (unsupported/start failure); keep no stale stopper.
+  if (!ended) a.stopListening = stop;
   // Recognition always starts first. This passive meter never requests permission.
   void canMeterDuringRecognition().then(async (allowed) => {
-    if (!allowed || ended || a.done || getGame().prompt?.id !== p.id || answerMode(getGame().settings) !== settingMode) return;
+    if (!allowed || ended || !current() || getGame().prompt?.id !== p.id || answerMode(getGame().settings) !== settingMode) return;
     const available = await promptMeter.start();
     if (ended || a.done || getGame().prompt?.id !== p.id) return;
     update({ meterAvailable: available === "available" });
   });
 }
 
-function miss(j: Judgement, hard: boolean, micFeedback: PromptUi["micFeedback"] = "neutral") {
+/** A genuine attempt (wrong answer, or speech that could not be transcribed): one step up the hint ladder. */
+function miss(j: Judgement, micFeedback: PromptUi["micFeedback"] = "neutral") {
   const a = active;
   const p = getGame().prompt;
   if (!p || !a) return;
-  if (hard) {
-    blockMic();
-    return;
-  }
+  a.techFails = 0;
   const misses = p.misses + 1;
   audio.play("error");
   update({ status: j.kind === "unclear" ? "unclear" : "miss", micFeedback, misses, buttons: p.buttons || misses >= 3, highlight: p.highlight || misses >= 2 });
   if (misses === 1) void replaySlow(p.id);
   if (misses === 2) a.req.onClue?.();
+}
+
+/**
+ * Not the child's attempt: silence, a cancelled press, a network/service
+ * failure or a dead microphone. The miss ladder never moves, so pressing the
+ * mic without speaking can never unlock the answers. Repeated technical
+ * failures still reach tap answers so no learner is stuck.
+ */
+function notCounted(kind: "silent" | "technical" | "dead") {
+  const a = active;
+  const p = getGame().prompt;
+  if (!p || !a) return;
+  if (kind === "silent") a.techFails = 0;
+  else a.techFails++;
+  const fallback = a.techFails >= TECH_FALLBACK_AFTER;
+  update({ status: kind === "technical" ? "retry" : "silent", micFeedback: undefined, buttons: p.buttons || fallback });
 }
 
 /** Tap / click / number key on a sentence. */
