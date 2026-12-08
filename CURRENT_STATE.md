@@ -1,6 +1,6 @@
 # Current State
 
-## Microphone spam fix (2026-12-08, LIVE)
+## Microphone spam fix (2026-12-08, LIVE: commit 69e605c, Pages deploy green, live bundle checked)
 
 Built directly by Claude (owner asked). DESIGN_DECISIONS "2026-12-08 —
 Microphone spam no longer unlocks the answers". `src/audio/attempt.ts`
