@@ -1,6 +1,6 @@
 # Current State
 
-## Manual care + per-tank automation (2026-12-11, branch feat/manual-care → main)
+## Manual care + per-tank automation (2026-12-11, LIVE: commit b1afb3a, Pages run 48766944587 green, live bundle checked)
 
 - **What:** hand feeding (tub drag and pour) from Level 1 and hand cleaning
   (sponge on a dirt mask, Finish from 85%) from Level 2 on ordinary indoor
