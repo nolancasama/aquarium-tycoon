@@ -212,17 +212,22 @@ export function hubView(aspect: number) {
 }
 
 /** Close-up: the tank's front fills ~70% of the width (or the height on narrow screens). */
-export function tankView(tankId: string, aspect: number) {
+export function tankView(tankId: string, aspect: number, care: "feed" | "clean" | null = null) {
   const t = tankById(getGame().model, tankId);
   if (!t) return null;
   const def = TANKS[t.type];
   const c = waterCentre(t.slot, t.type);
+  // Manual feeding: room above the rim for lifting the food tub over the opening.
+  const above = care === "feed" ? 0.5 * Math.max(0.9, Math.min(1.6, def.h / 1.1)) : 0;
   const dw = (def.w + 0.3) / (0.72 * 2 * TAN * aspect);
-  const dh = (def.h + (t.type === "reef" ? 1.1 : def.group === "special" ? 0.4 : 0.32)) / (0.66 * 2 * TAN);
+  const dh = (def.h + above + (t.type === "reef" ? 1.1 : def.group === "special" ? 0.4 : 0.32)) / (0.66 * 2 * TAN);
   // Measure from the nearest glass: the panorama's centre extends beyond its sides.
   const d = (Math.max(dw, dh) + def.d / 2 + (def.bulge ?? 0)) * (t.type === "reef" ? 1.1 : 1);
   // Include the giant plinth above the bottom controls, even at 720 px tall.
-  return { pos: new THREE.Vector3(c.x, c.y + (t.type === "reef" ? 1.1 : 0.12), c.z + d), target: new THREE.Vector3(c.x, c.y + (t.type === "reef" ? -0.15 : 0.02), c.z) };
+  // Manual cleaning looks straight at the glass, so the sponge reaches every part of it.
+  const lift = t.type === "reef" ? 1.1 : care === "clean" ? 0.03 : 0.12;
+  const aimY = (t.type === "reef" ? -0.15 : 0.02) + above * 0.45;
+  return { pos: new THREE.Vector3(c.x, c.y + lift + above * 0.45, c.z + d), target: new THREE.Vector3(c.x, c.y + aimY, c.z) };
 }
 
 const STATUS_GAP = 18;
@@ -392,7 +397,7 @@ export function CameraRig() {
       want.current.set(PEDESTAL.x + Math.sin(a) * 3.2, 1.95, PEDESTAL.z + Math.cos(a) * 3.2);
       wantLook.current.set(PEDESTAL.x, 1.2, PEDESTAL.z);
     } else if (g.view === "tank" && g.tankId) {
-      const v = tankView(g.tankId, aspect);
+      const v = tankView(g.tankId, aspect, g.care?.tankId === g.tankId ? g.care.kind : null);
       if (v) {
         want.current.copy(v.pos);
         wantLook.current.copy(v.target);

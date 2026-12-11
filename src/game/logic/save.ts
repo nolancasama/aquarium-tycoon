@@ -13,7 +13,7 @@ import { storeLocked } from "./stored";
 import { grantLagoon, readLagoonProgress } from "./lagoon";
 import { readSanctuaryProgress } from "./sanctuary";
 import { cleanAnimalName, readDolphinNames } from "./animalNames";
-import { canLive, hasSpace, LIGHT_COLORS, newModel, newProgress, newTank, type DecorRec, type FishRec, type Model, type PlacedDecor, type Progress, type TankRec, type TutorialStep, type TunnelProgress } from "./model";
+import { canLive, grantLegacyAutomation, hasSpace, isCareTank, LIGHT_COLORS, newModel, newProgress, newTank, type DecorRec, type FishRec, type Model, type PlacedDecor, type Progress, type TankRec, type TutorialStep, type TunnelProgress } from "./model";
 
 /**
  * Versioned save. Version 1 (Phase 1) and 2 (Phase 2) saves are migrated; a
@@ -26,6 +26,10 @@ import { canLive, hasSpace, LIGHT_COLORS, newModel, newProgress, newTank, type D
  * decorations, pads F–H, `progress.galleryOpen` and `tank.light`. A version 2
  * save reads exactly as before (its ids, tanks, pads and animals are kept);
  * the new fields take their defaults.
+ *
+ * Manual care (2026-12-11) keeps version 3 on purpose: an old cached page
+ * rejects any other version, so a bump could make it discard the save. The
+ * migration is keyed on `progress.manualCare` instead (see grantLegacyAutomation).
  */
 
 export const SAVE_KEY = "at.save.v1";
@@ -59,6 +63,8 @@ export interface DecodeReport {
   synthesizedTanks: { slot: SlotId; type: TankType; why: string }[];
   counts: { raw: SaveCounts; decoded: SaveCounts };
   error?: string;
+  /** Manual care's one-time grant ran on this load: tanks automated plus boxed-tank credits. */
+  careGrant?: number;
 }
 
 // Whole records only: larger originals remain available in the pinned raw backup.
@@ -177,7 +183,9 @@ function readTank(raw: unknown, ids: Set<string>, used: Set<SlotId>, p: Progress
   tank.food = pct(raw.food);
   tank.clean = pct(raw.clean);
   const up = isObj(raw.upgrades) ? raw.upgrades : {};
-  tank.upgrades = { filter: up.filter === true && p.stage >= 8, lamp: up.lamp === true && p.stage >= 8 };
+  // Automation is kept at any level: older saves were granted it free whatever their level.
+  const care = isCareTank(raw.type);
+  tank.upgrades = { filter: up.filter === true && p.stage >= 8, lamp: up.lamp === true && p.stage >= 8, feeder: up.feeder === true && care, cleaner: up.cleaner === true && care };
   tank.light = def.lights && isColor(raw.light) ? raw.light : null;
   return tank;
 }
@@ -214,6 +222,9 @@ function readProgress(raw: unknown, version: number): Progress {
   p.upgraded = src.upgraded === true && p.stage >= 8;
   p.superStar = src.superStar === true && p.stage === 8;
   p.tipsTaught = src.tipsTaught === true;
+  // Absent in saves from before manual care: decodeSaveReport then runs the one-time grant.
+  p.manualCare = src.manualCare === true;
+  p.autoCredits = Math.max(0, Math.min(20, Math.floor(num(src.autoCredits, 0))));
   p.handShown = [...new Set(arr(src.handShown).filter((id): id is string => typeof id === "string" && ["fish-shop", "place-animal", "visitor", "decor-ring", "room-navigation"].includes(id)))];
   p.seenPatterns = [...new Set(arr(src.seenPatterns).filter(isSavedSentencePattern))];
   p.galleryOpen = src.galleryOpen === true && p.stage >= 8 && p.hallOpen;
@@ -429,8 +440,11 @@ function decodeWithReport(text: string | null, report: DecodeReport): { data: Sa
     .filter((k): k is string => typeof k === "string" && k.length < 60)
     .slice(-60);
   m.rush = decodeRush(src.rush);
+  // Manual care: a save from before it keeps automatic care on everything it owns (once).
+  const granted = grantLegacyAutomation(m);
+  if (granted !== m) report.careGrant = granted.tanks.filter((t) => t.upgrades.feeder).length + (granted.progress.autoCredits ?? 0);
   // What belongs to a release-locked area waits out of play (kept, and saved back).
-  return { data: { v: VERSION, model: storeHiddenCoast(storeLocked(m)) }, report };
+  return { data: { v: VERSION, model: storeHiddenCoast(storeLocked(granted)) }, report };
 }
 
 /** Compatibility wrapper: callers that do not need diagnostics keep the same API. */

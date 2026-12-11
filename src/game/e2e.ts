@@ -11,7 +11,7 @@ import type { Request } from "./logic/requests";
 import { requestStep } from "./logic/requestGuide";
 import { SLOT_POS, STAND_H, TANKS } from "./data/tanks";
 import { decorVersion } from "./data/decor";
-import { PICO } from "./world";
+import { PICO, toWorld } from "./world";
 import { project } from "../scene/CameraRig";
 import { HUB_BAYS, HUB_R, onRing } from "./data/hub";
 import { coastTo, lagoonTo, sanctuaryTo } from "../ui/DebugPanel";
@@ -46,6 +46,8 @@ import { findTargetId, runActivity } from "./tunnel/activities";
 import { personWorld, tunnelCrowd, tunnelPeople } from "./tunnel/tunnelVisitors";
 import { diverRt, diverShotAt } from "./tunnel/divers";
 import { cleanTank } from "./flow/actions";
+import { careSnapshot, dirtAt, glassPoint, tubRest, tubScale, tubWorld } from "./care/session";
+import { grimeClean } from "./care/grime";
 
 /**
  * Test hook (only with ?e2e=1): read game state, find where things are on
@@ -108,8 +110,15 @@ export function installE2eHook(seed: number) {
           decor: t.decor.map((d) => ({ slot: d.slot, kind: d.kind, variant: d.variant })),
           food: Math.round(t.food),
           clean: Math.round(t.clean),
+          cleanExact: t.clean,
+          foodExact: t.food,
+          upgrades: { ...t.upgrades },
           happy: happiness(t)
         })),
+        care: careSnapshot(),
+        careUi: g.care,
+        autoCredits: m.progress.autoCredits ?? 0,
+        manualCare: m.progress.manualCare === true,
         inv: { fish: m.inv.fish.length, species: m.inv.fish.map((f) => f.species), decor: m.inv.decor.map((d) => ({ id: d.id, kind: d.kind, variant: d.variant })), tanks: m.inv.tanks.length },
         prompt: g.prompt
           ? {
@@ -202,6 +211,39 @@ export function installE2eHook(seed: number) {
         return v ? project(v.x, 1.0, v.z) : null;
       }
       return project(PICO.x, 0.6, PICO.z + 0.48);
+    },
+    /**
+     * Manual care on screen: the food tub, a point over the tank's opening
+     * where it pours, a point outside the opening (beside the tank, above the
+     * rim), or glass coordinates (u, v) of the tank in the close-up.
+     */
+    careWhere(kind: "tub" | "zone" | "outside" | "glass", u = 0.5, v = 0.5) {
+      const g = getGame();
+      const t = g.tankId ? g.model.tanks.find((x) => x.id === g.tankId) : null;
+      if (!t) return null;
+      const def = TANKS[t.type];
+      if (kind === "tub") {
+        const w = tubWorld();
+        return w ? project(w.x, w.y, w.z) : null;
+      }
+      const sc = tubScale(def);
+      const local = kind === "zone" ? { x: -def.w * 0.1, y: def.h + 0.24 * sc, z: tubRest(def).z }
+        : kind === "outside" ? { x: -def.w / 2 - 0.2, y: def.h + 0.24 * sc, z: tubRest(def).z }
+          : glassPoint(def, u, v);
+      const w = toWorld(t.slot, local);
+      return project(w.x, w.y, w.z);
+    },
+    /** Dirt (0..1) of a tank's glass at (u, v), and the glass's overall cleanliness. */
+    dirt(tankId: string, u: number, v: number) {
+      return dirtAt(tankId, u, v);
+    },
+    glassClean(tankId: string) {
+      const e = rt.care.grimes.get(tankId);
+      return e ? grimeClean(e.g) : null;
+    },
+    /** Give (or take) a tank's automatic feeder and cleaner (test setup). */
+    automate(tankId: string, on = true) {
+      updateModel((m) => ({ ...m, tanks: m.tanks.map((t) => (t.id === tankId ? { ...t, upgrades: { ...t.upgrades, feeder: on, cleaner: on } } : t)) }));
     },
     /** Screen box of a tank's front glass (layout checks beside the close-up). */
     glass(tankId: string) {

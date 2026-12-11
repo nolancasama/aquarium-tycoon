@@ -1,5 +1,6 @@
 import { expect, type Page } from "@playwright/test";
 import { answer, click3d, hook, playing, precondition, settle, shot, stageOk, state, tapFirstFish, waitFor, type AtState } from "./helpers";
+import { cleanByHand, pourFood } from "./care";
 
 /**
  * The whole Phase 1 loop through the real UI: buttons are clicked, 3D things
@@ -144,6 +145,11 @@ export async function makeHappy(page: Page, ids: string[]) {
       for (const btn of ["btn-feed", "btn-clean"]) {
         const b = page.getByTestId(btn);
         if (await b.isVisible()) await b.click({ timeout: 3_000 }).catch(() => undefined);
+        // New games care by hand: pour the food, scrub the glass spotless.
+        await page.waitForTimeout(150); // timed-mechanic: a care session opens on the next frames
+        const care = (await state(page)).careUi;
+        if (care?.kind === "feed") await pourFood(page);
+        else if (care?.kind === "clean") await cleanByHand(page, 99.7);
       }
       await page.waitForTimeout(400);
       const now = await state(page);
@@ -192,7 +198,11 @@ export async function tutorial(page: Page) {
   await page.getByTestId("btn-feed").click();
   await shot(page, "feed-prompt");
   await reply(page, "feedFish");
-  s = await waitFor(page, (x) => x.pellets > 0, 5_000, "pellets");
+  // Lift the food tub to the top of the tank by hand: the food pours in.
+  await shot(page, "feed-tub");
+  await pourFood(page);
+  s = await state(page);
+  expect(s.pellets).toBeGreaterThan(0);
   expect(s.tanks[0].food).toBeGreaterThan(90);
   await shot(page, "feeding");
   // The tutorial visitor asks for the colour that was bought.
@@ -230,6 +240,7 @@ export async function stagesTwoToFive(page: Page) {
   await openTank(page, "t1");
   await page.getByTestId("btn-clean").click();
   await reply(page, "cleanPlease");
+  await cleanByHand(page);
   await stageOk(page, 2);
   await playing(page);
   s = await state(page);

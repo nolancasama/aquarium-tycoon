@@ -41,6 +41,10 @@ export interface TankUpgrades {
   filter: boolean;
   /** +5 happiness; jellyfish love it. */
   lamp: boolean;
+  /** Automatic feeder (from Level 4): Feed drops the food by itself. */
+  feeder: boolean;
+  /** Magnetic glass cleaner (from Level 4): Clean scrubs the whole front by itself. */
+  cleaner: boolean;
 }
 
 export interface TankRec {
@@ -132,6 +136,14 @@ export interface Progress {
   sanctuary?: SanctuaryProgress;
   /** Distinct sentences said or chosen (results card). */
   said: SavedPhraseId[];
+  /**
+   * Manual care (2026-12-11). True for every new game and for an older save
+   * once its one-time grant ran (automatic feeding and cleaning for every
+   * indoor tank it already owned). Absent: a save from before manual care.
+   */
+  manualCare?: boolean;
+  /** Boxed (unplaced) indoor tanks owned at that grant: each one placed later arrives automated. */
+  autoCredits?: number;
 }
 
 export interface TunnelProgress {
@@ -196,10 +208,18 @@ export const CLEAN_DECAY_SECONDS = 5;
 export const HAPPY = 70;
 export const OKAY = 40;
 export const LAMP_BONUS = 5;
-export type UpgradeKind = "filter" | "lamp" | "bigger";
-export const UPGRADE_PRICE: Record<UpgradeKind, number> = { filter: 40, lamp: 30, bigger: 60 };
+export type UpgradeKind = "filter" | "lamp" | "bigger" | "feeder" | "cleaner";
+export type AutomationKind = "feeder" | "cleaner";
+export const UPGRADE_PRICE: Record<UpgradeKind, number> = { filter: 40, lamp: 30, bigger: 60, feeder: 60, cleaner: 80 };
 /** Upgrades are the Level 7 reward. */
 export const UPGRADES_FROM: StageId = 8;
+/** Automatic feeders and cleaners can be bought for a tank from Level 4. */
+export const AUTOMATION_FROM: StageId = 4;
+export const isAutomation = (kind: UpgradeKind): kind is AutomationKind => kind === "feeder" || kind === "cleaner";
+/** Ordinary indoor tanks use manual care and automation; the outdoor and tunnel habitats keep their own care. */
+export const isCareTank = (type: TankType) => !isWingHabitat(type);
+/** A manual cleaning session can finish from this cleanliness. */
+export const CLEAN_FINISH = 85;
 const PAID_KEEP = 60;
 
 const fail = (reason: Reason): Result => ({ ok: false, reason });
@@ -236,12 +256,14 @@ export function newProgress(): Progress {
     hubIntroSeen: false,
     coastOpen: false,
     coastIntroSeen: false,
-    said: []
+    said: [],
+    manualCare: true,
+    autoCredits: 0
   };
 }
 
 export function newTank(id: string, type: TankType, slot: SlotId): TankRec {
-  return { id, type, slot, fish: [], decor: [], food: 100, clean: 100, upgrades: { filter: false, lamp: false }, light: null };
+  return { id, type, slot, fish: [], decor: [], food: 100, clean: 100, upgrades: { filter: false, lamp: false, feeder: false, cleaner: false }, light: null };
 }
 
 export function newModel(): Model {
@@ -347,6 +369,7 @@ export const unlockedSpecies = (m: Model) => SPECIES_ORDER.filter((s) => isSpeci
 export const decorUnlocked = (m: Model) => m.progress.stage >= 2;
 export const tanksUnlocked = (m: Model) => m.progress.stage >= 4;
 export const upgradesUnlocked = (m: Model) => m.progress.stage >= UPGRADES_FROM;
+export const automationUnlocked = (m: Model) => m.progress.stage >= AUTOMATION_FROM;
 export const isDecorUnlocked = (m: Model, kind: DecorKind) => m.progress.stage >= DECOR[kind].fromStage && (!isTunnelDecor(kind) || Boolean(m.progress.tunnelOpen)) && (!isCoastDecor(kind) || Boolean(m.progress.coastOpen));
 export const isTankUnlocked = (m: Model, type: TankType) => type !== "ocean" && type !== "small" && type !== "reef" && !isWingHabitat(type) && m.progress.stage >= TANKS[type].fromStage;
 /** Expansion 1 content (special tanks, new animals and decorations, the Gallery) opens at Level 8. */
@@ -562,10 +585,21 @@ export function placeTank(m: Model, type: TankType, slot: SlotId): Result {
   const id = `t${m.nextId}`;
   const tanks = [...m.inv.tanks];
   tanks.splice(i, 1);
+  const tank = newTank(id, type, slot);
+  // A tank boxed before manual care arrived keeps the automatic care it was bought with.
+  const credits = m.progress.autoCredits ?? 0;
+  const credited = credits > 0 && isCareTank(type);
+  if (credited) tank.upgrades = { ...tank.upgrades, feeder: true, cleaner: true };
   return {
     ok: true,
     id,
-    m: { ...m, nextId: m.nextId + 1, inv: { ...m.inv, tanks }, tanks: [...m.tanks, newTank(id, type, slot)] }
+    m: {
+      ...m,
+      nextId: m.nextId + 1,
+      inv: { ...m.inv, tanks },
+      tanks: [...m.tanks, tank],
+      progress: credited ? { ...m.progress, autoCredits: credits - 1 } : m.progress
+    }
   };
 }
 
@@ -720,16 +754,22 @@ export function setLight(m: Model, tankId: string, color: ColorId): Result {
 /** Small-tank slots 0, 1, 2 land on big-tank slots 0, 2, 4 when the tank grows. */
 const GROW_SLOT = [0, 2, 4];
 
-/** Tank upgrades (from Level 8): filter, lamp, or a small tank grown into a big one. */
+/**
+ * Tank upgrades: from Level 8 a filter, lamp, or a small tank grown into a big
+ * one; from Level 4 an automatic feeder or cleaner, bought per indoor tank.
+ */
 export function buyUpgrade(m: Model, tankId: string, kind: UpgradeKind): Result {
-  if (!upgradesUnlocked(m)) return fail("locked");
+  if (!(isAutomation(kind) ? automationUnlocked(m) : upgradesUnlocked(m))) return fail("locked");
   const tank = tankById(m, tankId);
   if (!tank) return fail("missing");
+  if (isAutomation(kind) && !isCareTank(tank.type)) return fail("habitat");
   if (kind === "bigger" && tank.type !== "small") return fail("owned");
   if (kind !== "bigger" && tank.upgrades[kind]) return fail("owned");
   const price = UPGRADE_PRICE[kind];
   if (m.coins < price) return fail("coins");
-  const paid = { ...m, coins: m.coins - price, progress: { ...m.progress, upgraded: true } };
+  // Level 8's "buy an upgrade" goal: any upgrade counts there, but automation
+  // bought earlier must not complete a goal that is still levels away.
+  const paid = { ...m, coins: m.coins - price, progress: { ...m.progress, upgraded: m.progress.upgraded || upgradesUnlocked(m) } };
   if (kind === "bigger") {
     return {
       ok: true,
@@ -763,6 +803,50 @@ export function clean(m: Model, tankId: string): Result {
   if (!tank) return fail("missing");
   const cleaned = mapTank(m, tankId, (t) => ({ ...t, clean: 100 }));
   return { ok: true, m: { ...cleaned, progress: { ...cleaned.progress, cleanedOnce: true } } };
+}
+
+/** Manual feeding: food actually poured into the tank (the meter rises with it). */
+export function feedBy(m: Model, tankId: string, amount: number): Result {
+  const tank = tankById(m, tankId);
+  if (!tank) return fail("missing");
+  if (!tank.fish.length) return fail("empty");
+  if (!(amount > 0)) return fail("missing");
+  return { ok: true, m: mapTank(m, tankId, (t) => ({ ...t, food: Math.min(100, t.food + amount) })) };
+}
+
+/** A manual feeding session ended with food in the tank (the first-feed lesson is done). */
+export function markFed(m: Model): Model {
+  return m.progress.fedOnce ? m : { ...m, progress: { ...m.progress, fedOnce: true } };
+}
+
+/** Manual cleaning: the tank becomes as clean as its wiped glass. Never makes a tank dirtier. */
+export function cleanTo(m: Model, tankId: string, value: number): Result {
+  const tank = tankById(m, tankId);
+  if (!tank) return fail("missing");
+  const next = Math.max(0, Math.min(100, value));
+  if (!(next > tank.clean)) return fail("owned");
+  return { ok: true, m: mapTank(m, tankId, (t) => ({ ...t, clean: next })) };
+}
+
+/** A cleaning session was finished at or above CLEAN_FINISH (the first-clean lesson is done). */
+export function markCleaned(m: Model): Model {
+  return m.progress.cleanedOnce ? m : { ...m, progress: { ...m.progress, cleanedOnce: true } };
+}
+
+/**
+ * The one-time grant for a save made before manual care: every indoor tank it
+ * owns (empty ones too) gets the automatic feeder and cleaner, and each boxed
+ * indoor tank becomes a credit for when it is placed. Idempotent: a save that
+ * already has `manualCare` is returned unchanged, so reloading never grants
+ * automation to tanks bought later. Nothing else changes.
+ */
+export function grantLegacyAutomation(m: Model): Model {
+  if (m.progress.manualCare) return m;
+  return {
+    ...m,
+    tanks: m.tanks.map((t) => (isCareTank(t.type) ? { ...t, upgrades: { ...t.upgrades, feeder: true, cleaner: true } } : t)),
+    progress: { ...m.progress, manualCare: true, autoCredits: (m.progress.autoCredits ?? 0) + m.inv.tanks.filter(isCareTank).length }
+  };
 }
 
 /** Time passing during play: animals get hungry, water gets dirty (tanks with animals only; a filter halves the dirt). */

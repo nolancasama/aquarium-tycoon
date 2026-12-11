@@ -40,6 +40,8 @@ import { Ja } from "./Talk";
 import { ActionTag } from "./ActionTag";
 import { playHintAudio } from "./hintAudio";
 import { TapHand } from "./TapHand";
+import { CareBar } from "./CareBar";
+import { AUTOMATION_FROM, isCareTank } from "../game/logic/model";
 import { RushAwardsButton, RushHour, RushObjective, RushReturn, useRushSlot } from "./RushHour";
 import { STAGE_NAMES, STAGE_PREVIEWS, UI, goalText } from "./i18n";
 
@@ -475,6 +477,10 @@ function TankBar() {
     const tank = s.tankId ? tankById(s.model, s.tankId) : null;
     return Boolean(tank && TANKS[tank.type].lights);
   });
+  const careTank = useGame((s) => {
+    const tank = s.tankId ? tankById(s.model, s.tankId) : null;
+    return Boolean(tank && isCareTank(tank.type));
+  });
   const step = useGame((s) => s.model.progress.tutorial);
   const tutorial = step !== "done";
   return (
@@ -486,7 +492,7 @@ function TankBar() {
         {(!tutorial || step === "feed") && <Big id="btn-feed" icon="food" label="" ja="えさ" onClick={() => void feedTank()} />}
         {!tutorial && <Big id="btn-clean" icon="sponge" label="" ja="そうじ" onClick={() => void cleanTank()} />}
         {!tutorial && <Big id="btn-decorate" icon="decor" label="" ja="かざる" onClick={openDecorate} locked={stage < 2} />}
-        {stage >= 8 && <Big id="btn-upgrade" icon="up" label="" ja="アップ" onClick={openUpgrades} />}
+        {(stage >= 8 || (stage >= AUTOMATION_FROM && careTank)) && <Big id="btn-upgrade" icon="up" label="" ja="アップ" onClick={openUpgrades} />}
         {stage >= 8 && lights && <Big id="btn-lights" icon="lamp" label="Lights" ja="ライト" onClick={() => void openLights()} />}
       </div>
       <div className="chips-right">{waiting && <WaitingChip id={waiting.id} type={waiting.type} />}</div>
@@ -594,6 +600,7 @@ export function Hud() {
   const shot = useGame((s) => s.stageCard);
   const hall = useGame((s) => s.hall);
   const exploring = useGame((s) => s.exploring);
+  const care = useGame((s) => Boolean(s.care));
   if (screen !== "game") return null;
   const free = mode === "play" && !prompt && !line && !shot;
   const wing = hall === SHARKS_HALL;
@@ -615,7 +622,8 @@ export function Hud() {
       {free && hub && <HubBar />}
       {view === "room" && wing && !exploring && <WingHud />}
       {exploring && <ExploreHud />}
-      {showTankBar && <TankBar />}
+      {showTankBar && !care && <TankBar />}
+      {care && view === "tank" && <CareBar />}
       {free && <PlacingBanner />}
       <Toasts />
       {!prompt && !line && <NudgeBubble />}

@@ -1,5 +1,29 @@
 # Current State
 
+## Manual care + per-tank automation (2026-12-11, branch feat/manual-care → main)
+
+- **What:** hand feeding (tub drag and pour) from Level 1 and hand cleaning
+  (sponge on a dirt mask, Finish from 85%) from Level 2 on ordinary indoor
+  tanks. Per-tank Auto feeder (60) and Auto cleaner (80) from Level 4, as 3D
+  devices. Legacy saves get both free on every owned indoor tank (idempotent
+  `progress.manualCare` flag; VERSION still 3). Details are in
+  DESIGN_DECISIONS 2026-12-11.
+- **Code:** `src/game/care/` (grime mask, session runtime, types),
+  `src/scene/CareTools.tsx` (glass sheet shader, sponge, tub, devices, canvas
+  input), `src/ui/CareBar.tsx`, migration in `logic/model.ts` + `save.ts`, and
+  e2e hooks `careWhere`/`dirt`/`glassClean`/`automate`.
+- **Tests:** unit `manualCare.test.ts`, `grime.test.ts`;
+  e2e `tests/e2e/care.spec.ts` (8) with helpers `tests/e2e/care.ts`
+  (`pourFood`, `cleanByHand`). New-game tutorial paths in flows/loop/guide/
+  speech/fallback now pour and scrub. Injected saves without `manualCare` are
+  legacy, so they keep one-press care.
+- **Needs a real Chromebook (Lenovo 500e):** touch feel of sponge and tub
+  drags, fps while scrubbing, and whether a clean takes the intended 5–10 s.
+- **Known limits:** the dirt pattern is re-seeded from the saved value, so
+  patches can move after a reload. An old cached tab saving over a new save
+  re-grants automation (harmless). The tub's rest spot overlaps the filter
+  column on some tanks.
+
 ## Microphone spam fix (2026-12-08, LIVE: commit 69e605c, Pages deploy green, live bundle checked)
 
 Built directly by Claude (owner asked). DESIGN_DECISIONS "2026-12-08 —

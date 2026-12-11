@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { boot, click3d, say, startNew, state, waitFor } from "./helpers";
+import { pourFood } from "./care";
 import { reply } from "./flows";
 
 test("a blocked microphone switches to buttons at once and the tutorial still completes", async ({ page }) => {
@@ -23,6 +24,7 @@ test("a blocked microphone switches to buttons at once and the tutorial still co
   // Every later prompt opens with buttons.
   expect(s.prompt!.buttons).toBe(true);
   await reply(page, "feedFish");
+  await pourFood(page);
   await waitFor(page, (x) => x.progress.fedOnce, 5_000, "fed");
   expect(errors).toEqual([]);
 });

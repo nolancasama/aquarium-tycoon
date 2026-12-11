@@ -24,7 +24,11 @@ export interface AtState {
   requestStep: { step: string; tier: number; tankIds: string[]; fishIds: string[]; decorIds: string[] } | null;
   progress: { stage: number; tutorial: string; hearts: number; helpedInStage: number; counted: boolean; cleanedOnce: boolean; fedOnce: boolean; allHappy: boolean; star: boolean; freePlay: boolean; photo: boolean; said: string[]; firstFish: string | null; hallOpen: boolean; namedInStage: number; superStar: boolean; handShown?: string[]; seenPatterns?: string[] };
   goals: { id: string; done: boolean; n?: number; of?: number }[];
-  tanks: { id: string; slot: string; type: string; fish: string[]; fishIds: string[]; decor: { slot: number; kind: string; variant: string | null }[]; food: number; clean: number; happy: number | null }[];
+  tanks: { id: string; slot: string; type: string; fish: string[]; fishIds: string[]; decor: { slot: number; kind: string; variant: string | null }[]; food: number; clean: number; foodExact: number; cleanExact: number; upgrades: { filter: boolean; lamp: boolean; feeder: boolean; cleaner: boolean }; happy: number | null }[];
+  care: { kind: "feed" | "clean"; tankId: string; clean?: number | null; down?: boolean; poured?: number; budget?: number; pouring?: boolean; tilt?: number; ending: boolean } | null;
+  careUi: { id: number; kind: "feed" | "clean"; tankId: string; canFinish: boolean; first: boolean } | null;
+  autoCredits: number;
+  manualCare: boolean;
   inv: { fish: number; decor: { id: string; kind: string; variant: string | null }[]; tanks: number };
   prompt: { id: number; kind: string; status: string; buttons: boolean; misses: number; highlight: boolean; sentences: string[]; choices: string[]; question: string | null } | null;
   line: { by: string; en: string } | null;

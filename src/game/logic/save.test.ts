@@ -4,6 +4,7 @@ import { buyDecor, buyFish, buyTank, buyTickets, buyUpgrade, newModel, openAtriu
 import { advance, commitResult, lockResult, startEvent } from "../rush/logic";
 import { newRushState } from "../rush/types";
 import { RUSH_SECONDS } from "../rush/config";
+import { grandfathered } from "./legacyCare.testutil";
 
 type M = Model & { lastId?: string };
 
@@ -311,8 +312,8 @@ describe("save version 2 (Phase 2)", () => {
     expect(m.coins).toBe(140);
     expect(m.progress).toMatchObject({ stage: 6, star: true, freePlay: true, photo: true, hallOpen: false, superStar: false, helpedInStage: 0 });
     expect(m.tanks.map((t) => [t.id, t.type, t.fish.length, t.upgrades])).toEqual([
-      ["t1", "small", 1, { filter: false, lamp: false }],
-      ["t5", "big", 1, { filter: false, lamp: false }]
+      ["t1", "small", 1, { filter: false, lamp: false, feeder: true, cleaner: true }],
+      ["t5", "big", 1, { filter: false, lamp: false, feeder: true, cleaner: true }]
     ]);
     expect(m.tanks[1].decor).toEqual([{ id: "d7", kind: "coral", variant: "red", slot: 1 }]);
     // An unfinished version 1 save stays where it was.
@@ -386,7 +387,7 @@ describe("save version 3 (Expansion 1)", () => {
     const src = V2_LEVEL8.model;
     expect(m.coins).toBe(src.coins);
     expect(m.nextId).toBe(src.nextId);
-    expect(m.tanks.map((t) => ({ id: t.id, type: t.type, slot: t.slot, fish: t.fish, decor: t.decor, food: t.food, clean: t.clean, upgrades: t.upgrades }))).toEqual(src.tanks);
+    expect(m.tanks.map((t) => ({ id: t.id, type: t.type, slot: t.slot, fish: t.fish, decor: t.decor, food: t.food, clean: t.clean, upgrades: t.upgrades }))).toEqual(grandfathered(src.tanks));
     expect(m.inv).toEqual(src.inv);
     expect(m.progress).toMatchObject(src.progress);
     // New fields take their defaults; the Gallery is not open and nothing was moved.

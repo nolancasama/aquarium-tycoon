@@ -2,6 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { HALL_PRICE } from "../../src/game/data/tanks";
 import { SPECIES } from "../../src/game/data/fish";
 import { boot, click3d, hook, playing, precondition, say, settle, shot, startNew, state, tapFirstFish, waitFor } from "./helpers";
+import { pourFood } from "./care";
 import { reply } from "./flows";
 
 /** The same starred Level 6 starting point as Phase 2, before opening the hall. */
@@ -251,6 +252,7 @@ test("the first visitor glows, gets the hand, and can be tapped while still walk
   await waitFor(page, (x) => x.tutorial === "feed", 8_000, "feed step");
   await page.getByTestId("btn-feed").click();
   await reply(page, "feedFish");
+  await pourFood(page);
   const s = await waitFor(page, (x) => x.tutorial === "visitor" && x.mode === "play" && Boolean(x.waiting) &&
     x.visitors.some((v) => v.id === x.waiting!.id && v.state === "walk"), 40_000, "first visitor walking and tappable");
   const id = s.waiting!.id;

@@ -6,7 +6,7 @@ import { decay, happiness, latchHappy, mood, type TankRec } from "./logic/model"
 import { newSwimState, tankFishBounds, frontAt, floorAt, type Bounds, type SwimEnv, type Column } from "./logic/swim";
 import { reactToAnimalTap, stepBehavior, type BehaviorEnv } from "./logic/behavior";
 import { eelBounds } from "./logic/eelBody";
-import { sandSurfaceY } from "./logic/tankLayout";
+import { footprintContains, sandSurfaceY } from "./logic/tankLayout";
 import { FOOD_FALL, PELLET_SINK, PLANKTON_LIFE, eatsFood, foodsFor, type FoodId } from "./data/food";
 import { seabedY } from "./data/sharkTunnel";
 import { SLOT_POS } from "./data/tanks";
@@ -91,12 +91,15 @@ function syncFish(tanks: TankRec[]) {
 
 let pelletId = 1;
 
-function dropFood(tankId: string, type: TankType, food: FoodId, count: number) {
-  const spot = feedSpot(type), tank = TANKS[type], fall = FOOD_FALL[food];
+function dropFood(tankId: string, type: TankType, food: FoodId, count: number, at?: { x: number; z: number; spread?: number }) {
+  const spot = at ? { x: at.x, y: TANKS[type].h - 0.05, z: at.z } : feedSpot(type), tank = TANKS[type], fall = FOOD_FALL[food];
+  const spread = at?.spread ?? 1;
   for (let i = 0; i < count; i++) {
     const id = pelletId++;
-    const x = spot.x + (rand() - 0.5) * 0.3 * fall.spread;
-    const z = spot.z + (rand() - 0.5) * 0.25 * fall.spread;
+    let x = spot.x + (rand() - 0.5) * 0.3 * fall.spread * spread;
+    let z = spot.z + (rand() - 0.5) * 0.25 * fall.spread * spread;
+    // Poured food always lands inside the glass.
+    if (at && !footprintContains(tank, x, z, 0.06)) { x = spot.x; z = spot.z; }
     const sink = food === "flakes" && id % 3 === 0 ? PELLET_SINK : fall.sink;
     rt.pellets.push({
       id,
@@ -116,11 +119,24 @@ function dropFood(tankId: string, type: TankType, food: FoodId, count: number) {
   }
 }
 
-/** Drop what the tank's residents eat at its feeding spot, in one tap. */
-export function dropPellets(tankId: string, type: TankType) {
+/** Drop what the tank's residents eat at its feeding spot (or an automatic feeder's outlet), in one tap. */
+export function dropPellets(tankId: string, type: TankType, at?: { x: number; z: number; spread?: number }) {
   const foods = foodsFor(getGame().model.tanks.find((t) => t.id === tankId)?.fish ?? []);
   const n = Math.min(14, Math.max(6 + Math.floor(rand() * 5), foods.length * 3));
-  foods.forEach((food, i) => dropFood(tankId, type, food, Math.floor(n / foods.length) + (i < n % foods.length ? 1 : 0)));
+  foods.forEach((food, i) => dropFood(tankId, type, food, Math.floor(n / foods.length) + (i < n % foods.length ? 1 : 0), at));
+}
+
+/** How many pellets one whole feeding drops (manual pouring spreads them over the pour). */
+export function pelletsPerFeed(tankId: string) {
+  const foods = foodsFor(getGame().model.tanks.find((t) => t.id === tankId)?.fish ?? []);
+  return Math.min(14, Math.max(9, foods.length * 3));
+}
+
+/** One poured pellet of the residents' food (cycling through their diets), at a point of the water surface. */
+export function pourPellet(tankId: string, type: TankType, n: number, x: number, z: number) {
+  const foods = foodsFor(getGame().model.tanks.find((t) => t.id === tankId)?.fish ?? []);
+  if (!foods.length) return;
+  dropFood(tankId, type, foods[n % foods.length], 1, { x, z, spread: 0.35 });
 }
 
 /** A small extra pinch from the food strip. It does not touch the meter. */

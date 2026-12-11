@@ -12,7 +12,9 @@ import { tapDecor, tapFish, tapSlot, tapTank } from "../game/flow/actions";
 import { glassGeometry, surfaceGeometry, tankShellGeometry, waterGeometry } from "./models/tankShell";
 import { FishMesh } from "./Animals";
 import { decorModel } from "./models/decor";
-import { additiveSprite, algaeTexture, badgeTexture, glassTexture, shaderTime, shadowMaterial, surfaceMaterial, tankShellMaterial, waterMaterial } from "./materials";
+import { additiveSprite, badgeTexture, glassTexture, shaderTime, shadowMaterial, surfaceMaterial, tankShellMaterial, waterMaterial } from "./materials";
+import { AutoFeeder, CareSponge, FoodTub, GrimeGlass, MagCleaner } from "./CareTools";
+import { AUTO_CLEAN_SECONDS } from "../game/care/session";
 import { project, FOV } from "./CameraRig";
 import { footprintContains, footprintPoints, sandSurfaceY, slotMarkerY, SLOT_MARKER_LIFT, SLOT_MARKER_RADIUS } from "../game/logic/tankLayout";
 import type { TankType } from "../game/types";
@@ -131,11 +133,10 @@ function TankContents({ tank }: { tank: TankRec }) {
   const shell = useMemo(() => tankShellGeometry(tank.type), [tank.type]);
   const waterGeo = useMemo(() => waterGeometry(tank.type), [tank.type]);
   const overlayGeo = useMemo(() => special ? glassGeometry(tank.type, 0.012) : null, [tank.type, special]);
-  const algaeGeo = useMemo(() => special ? glassGeometry(tank.type, 0.006) : null, [tank.type, special]);
   const surfaceGeo = useMemo(() => special ? surfaceGeometry(tank.type) : null, [tank.type, special]);
   useEffect(() => () => {
-    shell.dispose(); waterGeo.dispose(); overlayGeo?.dispose(); algaeGeo?.dispose(); surfaceGeo?.dispose();
-  }, [shell, waterGeo, overlayGeo, algaeGeo, surfaceGeo]);
+    shell.dispose(); waterGeo.dispose(); overlayGeo?.dispose(); surfaceGeo?.dispose();
+  }, [shell, waterGeo, overlayGeo, surfaceGeo]);
   const water = useMemo(() => {
     const material = special ? shapedWaterMaterial(def.h) : waterMaterial(def.h);
     if (tank.type === "reef") {
@@ -152,18 +153,18 @@ function TankContents({ tank }: { tank: TankRec }) {
   const cleanRef = useRef(tank.clean);
   cleanRef.current = tank.clean;
   const murk = useRef<THREE.MeshBasicMaterial>(null);
-  const algae = useRef<THREE.MeshBasicMaterial>(null);
   useEffect(() => () => water.dispose(), [water]);
   useEffect(() => () => surface.dispose(), [surface]);
 
   useFrame((_, dt) => {
     const target = dirtOf(cleanRef.current);
-    const cleaning = rt.time - (rt.cleaning.get(tank.id) ?? -10) < 1.6;
-    dirt.current += (target - dirt.current) * Math.min(1, dt * (cleaning ? 1.6 : 0.6));
-    water.uniforms.uDirt.value = dirt.current;
+    const cleaning = rt.time - (rt.cleaning.get(tank.id) ?? -10) < AUTO_CLEAN_SECONDS;
+    dirt.current += (target - dirt.current) * Math.min(1, dt * (cleaning ? 1.2 : 0.6));
+    // The water clears gradually with overall cleanliness; the glass dirt
+    // (GrimeGlass) shows exactly where it is, so the murk stays light.
+    water.uniforms.uDirt.value = dirt.current * 0.65;
     surface.uniforms.uDirt.value = dirt.current;
-    if (murk.current) murk.current.opacity = dirt.current * 0.38;
-    if (algae.current) algae.current.opacity = THREE.MathUtils.clamp((dirt.current - 0.2) * 1.4, 0, 0.9);
+    if (murk.current) murk.current.opacity = dirt.current * 0.16;
   });
 
   const onClick = (e: ThreeEvent<MouseEvent>) => {
@@ -171,6 +172,8 @@ function TankContents({ tank }: { tank: TankRec }) {
     e.stopPropagation();
     const g = getGame();
     if (g.screen !== "game") return;
+    // Wiping or pouring is not a tap on a fish.
+    if (rt.care.session || g.care) return;
     if (g.view === "room") {
       tapTank(tank.id);
       return;
@@ -193,17 +196,17 @@ function TankContents({ tank }: { tank: TankRec }) {
         <Pellets tankId={tank.id} />
         <Bubbles tank={tank} />
         <Particles tankId={tank.id} type={tank.type} dirt={dirt} />
-        <Sponge tankId={tank.id} type={tank.type} />
+        <GrimeGlass tank={tank} />
+        <CareSponge tank={tank} />
+        <FoodTub tank={tank} />
+        {tank.upgrades.feeder && <AutoFeeder tank={tank} />}
+        {tank.upgrades.cleaner && <MagCleaner tank={tank} />}
         {def.lights && <JellyDisplay tank={tank} />}
       </group>
       {/* Cloudy water and algae (in front of everything inside). */}
       <mesh position={[0, yMid, special ? 0 : def.d / 2 - 0.012]} geometry={overlayGeo ?? undefined} renderOrder={2}>
         {!special && <planeGeometry args={[def.w - 0.01, def.h - 0.01]} />}
         <meshBasicMaterial ref={murk} color="#74864a" transparent opacity={0} depthWrite={false} />
-      </mesh>
-      <mesh position={[0, yMid, special ? 0 : def.d / 2 - 0.004]} geometry={algaeGeo ?? undefined} renderOrder={3}>
-        {!special && <planeGeometry args={[def.w - 0.01, def.h - 0.01]} />}
-        <meshBasicMaterial ref={algae} map={algaeTexture()} transparent opacity={0} depthWrite={false} />
       </mesh>
       {/* The surface, seen from above. */}
       <mesh position={[0, STAND_H + def.h - 0.03, 0]} rotation={[special ? 0 : -Math.PI / 2, 0, 0]} geometry={surfaceGeo ?? undefined} material={surface} renderOrder={4}>
@@ -670,45 +673,6 @@ function Particles({ tankId, type, dirt }: { tankId: string; type: TankType; dir
     }
   });
   return <points ref={ref} geometry={geo} material={mat} />;
-}
-
-/** The cleaning sponge sweeping the inside of the front glass. */
-function Sponge({ tankId, type }: { tankId: string; type: TankType }) {
-  const def = TANKS[type];
-  const { w, d, h } = def;
-  const ref = useRef<THREE.Mesh>(null);
-  useFrame(() => {
-    const m = ref.current;
-    if (!m) return;
-    const t = rt.time - (rt.cleaning.get(tankId) ?? -10);
-    const on = t >= 0 && t < 1.6;
-    m.visible = on;
-    if (!on) return;
-    const u = t / 1.6;
-    m.position.set(-w / 2 + 0.12 + (w - 0.24) * u, SAND_H + 0.15 + Math.abs(Math.sin(u * Math.PI * 5)) * (h - 0.4), d / 2 - 0.05);
-    m.rotation.y = 0;
-    if (def.shape === "round") {
-      const r = w / 2 - 0.085;
-      const x = (u * 2 - 1) * r * 0.72;
-      const z = Math.sqrt(r * r - x * x);
-      m.position.x = x; m.position.z = z;
-      m.rotation.y = Math.atan2(x, z);
-    } else if (def.shape === "hex") {
-      // The visitor-facing hex pane is flat, between the two front corners.
-      m.position.x = (u * 2 - 1) * (w / 4 - 0.09);
-    } else if (def.shape === "bow") {
-      const x = m.position.x;
-      m.position.z += (def.bulge ?? 0) * (1 - (2 * x / w) ** 2) - 0.02;
-      m.rotation.y = Math.atan(8 * (def.bulge ?? 0) * x / (w * w));
-    }
-    m.rotation.z = Math.sin(t * 20) * 0.2;
-  });
-  return (
-    <mesh ref={ref} visible={false}>
-      <boxGeometry args={[0.16, 0.1, 0.05]} />
-      <meshLambertMaterial color="#ffe14a" />
-    </mesh>
-  );
 }
 
 /** What an upgrade looks like: a warm lamp glow over the water, a filter canister beside the tank. */

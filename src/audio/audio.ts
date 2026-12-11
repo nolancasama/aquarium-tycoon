@@ -24,6 +24,8 @@ export type SfxName =
   | "gulp"
   | "splash"
   | "scrub"
+  | "wipe"
+  | "pour"
   | "happy"
   | "wow"
   | "hmm"
@@ -243,6 +245,17 @@ class AudioEngine {
       case "scrub":
         for (let i = 0; i < 6; i++) this.noiseBurst(t + i * 0.2, { filter: "bandpass", freq: 1500 + (i % 2) * 700, q: 1.2, peak: 0.07, attack: 0.05, decay: 0.12 });
         [84, 88, 91].forEach((m, i) => this.tone(midi(m), t + 1.2 + i * 0.07, { peak: 0.05, decay: 0.4 }));
+        break;
+      case "wipe": {
+        // One sponge stroke: a soft rub with a faint squeak on the glass.
+        const f = 1300 + Math.random() * 900;
+        this.noiseBurst(t, { filter: "bandpass", freq: f, to: f * 0.7, q: 1.4, peak: 0.06, attack: 0.03, decay: 0.14 });
+        if (Math.random() < 0.45) this.tone(1900 + Math.random() * 500, t + 0.04, { to: 2300, peak: 0.012, decay: 0.07, type: "triangle" });
+        break;
+      }
+      case "pour":
+        // Dry food rattling out of the tub.
+        for (let i = 0; i < 4; i++) this.noiseBurst(t + i * 0.05 + Math.random() * 0.02, { filter: "bandpass", freq: 3000 + Math.random() * 2500, q: 2.5, peak: 0.035, decay: 0.025 });
         break;
       case "happy":
         [79, 83, 86, 91].forEach((m, i) => this.tone(midi(m), t + i * 0.07, { peak: 0.07, decay: 0.2, type: "triangle" }));

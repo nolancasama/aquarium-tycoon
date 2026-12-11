@@ -4,6 +4,7 @@ import { animalName, cleanAnimalName, renameAnimal } from "./animalNames";
 import { DOLPHINS } from "./lagoon";
 import { decodeSave, decodeSaveReport, encodeSave } from "./save";
 import type { Model } from "./model";
+import { grandfathered } from "./legacyCare.testutil";
 
 const original = JSON.stringify(fixture);
 const loaded = () => decodeSave(original)!.model;
@@ -36,8 +37,8 @@ describe("individual animal names", () => {
     expect(report.synthesizedTanks).toEqual([]);
     expect(report.counts.raw).toEqual(report.counts.decoded);
     expect(data!.model.quarantine).toBeUndefined();
-    expect(data!.model.tanks).toEqual([...fixture.model.tanks, ...fixture.model.stored.tanks.filter((tank) => tank.type === "penguins")]);
-    expect(data!.model.stored).toEqual({ ...fixture.model.stored, tanks: fixture.model.stored.tanks.filter((tank) => tank.type !== "penguins") });
+    expect(data!.model.tanks).toEqual(grandfathered([...fixture.model.tanks, ...fixture.model.stored.tanks.filter((tank) => tank.type === "penguins")]));
+    expect(data!.model.stored).toEqual({ ...fixture.model.stored, tanks: grandfathered(fixture.model.stored.tanks.filter((tank) => tank.type !== "penguins")) });
     expect(data!.model.inv).toEqual(fixture.model.inv);
     expect(data!.model.coins).toBe(fixture.model.coins);
     expect(data!.model.progress.stage).toBe(fixture.model.progress.stage);

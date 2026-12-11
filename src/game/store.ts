@@ -235,6 +235,12 @@ export interface GameState {
   fishTalk: { id: number; species: SpeciesId } | null;
   /** The foods just fed to a tank, shown with their English words until rt.time passes `until`. */
   foodStrip: { id: number; tankId: string; foods: FoodId[]; until: number } | null;
+  /**
+   * A manual feeding or cleaning in a close-up (game/care/session.ts holds the
+   * per-frame details). Changes only at its start, when Finish becomes
+   * possible, and at its end; never per pointer move.
+   */
+  care: { id: number; kind: "feed" | "clean"; tankId: string; canFinish: boolean; first: boolean } | null;
   /** HUD control the tutorial points at (its data-testid). */
   guide: string | null;
   /** The decoration whose two versions are being chosen ("Red or blue?"): pictures above the prompt. */
@@ -335,6 +341,7 @@ export const useGame = create<GameState>(() => ({
   waiting: null,
   fishTalk: null,
   foodStrip: null,
+  care: null,
   guide: null,
   decorAsk: null,
   rushAnnouncement: null,

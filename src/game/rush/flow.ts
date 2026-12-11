@@ -11,7 +11,7 @@ import { advance, continueEvent, debugStartEvent, latchReadiness, skip, startEve
 export function rushCalm(): boolean {
   const g = getGame();
   return g.screen === "game" && g.mode === "play" && !g.settingsOpen && !g.stageCard &&
-    !g.prompt && !g.line && !g.request && !g.panel && !g.placing && !g.tunnelActivity &&
+    !g.prompt && !g.line && !g.request && !g.panel && !g.placing && !g.care && !g.tunnelActivity &&
     !g.tunnelCelebration && !g.exploring && !rt.explore.active && !rt.celebrations.size &&
     !scripted.busy && !flowBusy();
 }

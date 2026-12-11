@@ -46,6 +46,8 @@ import {
   tankById,
   tanksUnlocked,
   upgradesUnlocked,
+  automationUnlocked,
+  isCareTank,
   type TutorialStep,
   type HomeReason,
   type Model,
@@ -59,6 +61,7 @@ import { FOOD, foodsFor, type FoodId } from "../data/food";
 import { toWorld } from "../world";
 import { audio } from "../../audio/audio";
 import { latchRushCare } from "../rush/flow";
+import { feederOutlet, startClean, startFeed } from "../care/session";
 
 /**
  * Everything a button or a tap in the 3D view does. Each action checks that
@@ -81,6 +84,8 @@ const TUTORIAL_ALLOWS: Record<TutorialStep, Act[]> = {
 function allowed(act: Act): boolean {
   const g = getGame();
   if (g.screen !== "game" || g.settingsOpen || g.stageCard || g.model.rush?.phase === "results") return false;
+  // A manual feeding or cleaning owns the close-up until it is finished or stopped.
+  if (g.care) return false;
   if (g.mode !== "play") return false;
   const step = g.model.progress.tutorial;
   return step === "done" || TUTORIAL_ALLOWS[step].includes(act);
@@ -830,12 +835,22 @@ export async function feedTank() {
     });
     if (!id) return;
   }
+  // Ordinary indoor tanks without an automatic feeder: lift the food tub to the top yourself.
+  if (isCareTank(t.type) && !t.upgrades.feeder) {
+    const now = tankById(model(), t.id);
+    if (now && allowed("feed") && getGame().tankId === t.id) startFeed(now);
+    return;
+  }
   const r = commit(feed(model(), t.id));
   if (!r.ok) return;
   latchRushCare();
   if (t.type === "sharks") feedHabitat();
   else if (isCoastTank(t.type)) feedCoastVisual(t.type);
-  else dropPellets(t.id, t.type);
+  else {
+    // The automatic feeder on the back rim drops the food from its outlet.
+    rt.feeding.set(t.id, rt.time);
+    dropPellets(t.id, t.type, feederOutlet(t.type));
+  }
   audio.play("sprinkle");
   setGame({ foodStrip: { id: foodStripId++, tankId: t.id, foods: foodsFor(t.fish), until: rt.time + 4 } });
 }
@@ -861,6 +876,13 @@ export async function cleanTank() {
   const t = g.hall === SHARKS_HALL ? tankAt(model(), "L") : g.hall === COAST_HALL ? coastTank() : g.tankId ? tankById(model(), g.tankId) : null;
   if (!t) return;
   if (g.hall === COAST_HALL && t.type === "penguins") { startPenguinCare("clean"); return; }
+  const manual = isCareTank(t.type) && !t.upgrades.cleaner;
+  // Already spotless (and the lesson done): nothing to wipe.
+  if (manual && model().progress.cleanedOnce && t.clean >= 99.5) {
+    audio.play("tick");
+    toast({ en: "It's clean!", ja: "もう きれいだよ!", tone: "info" });
+    return;
+  }
   if (!model().progress.cleanedOnce && !isWingHabitat(t.type)) {
     const id = await ask({
       kind: "command",
@@ -870,6 +892,11 @@ export async function cleanTank() {
       help: "タンクを きれいに しよう! えいごで いってみよう"
     });
     if (!id) return;
+  }
+  if (manual) {
+    const now = tankById(model(), t.id);
+    if (now && allowed("clean") && getGame().tankId === t.id) startClean(now);
+    return;
   }
   const r = commit(clean(model(), t.id));
   if (!r.ok) return;
@@ -951,12 +978,15 @@ export function cardState(s: SpeciesId): "locked" | "coins" | "ok" {
 
 // ------------------------------------------------------------------ upgrades
 
-/** Close-up: the upgrade panel (filter, lamp, bigger tank). */
+/** Close-up: the upgrade panel (automatic feeder and cleaner from Level 4; filter, lamp, bigger tank from Level 8). */
 export function openUpgrades() {
   if (!allowed("decorate")) return;
-  if (!upgradesUnlocked(model())) {
+  const g = getGame();
+  const t = g.tankId ? tankById(model(), g.tankId) : null;
+  if (!upgradesUnlocked(model()) && !(automationUnlocked(model()) && t && isCareTank(t.type))) {
     audio.play("error");
-    toast({ en: "Level 8!", ja: "レベル8で アップグレードが かえるよ", tone: "info" });
+    if (automationUnlocked(model())) toast({ en: "Level 8!", ja: "レベル8で アップグレードが かえるよ", tone: "info" });
+    else toast({ en: "Level 4!", ja: "レベル4で じどう えさやりと そうじが かえるよ", tone: "info" });
     return;
   }
   audio.play("tick");

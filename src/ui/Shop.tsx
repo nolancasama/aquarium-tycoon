@@ -4,7 +4,7 @@ import { setGame, useGame } from "../game/store";
 import { ANIMAL_ORDER, FISH_ORDER, JELLY_BY_COLOR, SPECIES, spaceOf } from "../game/data/fish";
 import { DECOR, DECOR_ORDER, decorFits, isCoastDecor } from "../game/data/decor";
 import { ATRIUM_PRICE, GALLERY_PRICE, HALL_PRICE, TANKS, TANK_ORDER, TICKETS_PRICE } from "../game/data/tanks";
-import { atriumUnlocked, EXPANSION_FROM, galleryUnlocked, homesFor, isSpeciesUnlocked, padsFor, remodelPlan, tankById, UPGRADE_PRICE, type UpgradeKind } from "../game/logic/model";
+import { atriumUnlocked, automationUnlocked, EXPANSION_FROM, galleryUnlocked, homesFor, isCareTank, isSpeciesUnlocked, padsFor, remodelPlan, tankById, UPGRADE_PRICE, UPGRADES_FROM, type UpgradeKind } from "../game/logic/model";
 import { SHOP_COLOR_PHRASE } from "../game/logic/english";
 import { nextStep } from "../game/logic/guide";
 import { SHARK_TUNNEL_PRICE, tunnelUnlocked } from "../game/logic/tunnel";
@@ -413,10 +413,14 @@ export function UpgradePanel() {
   const shopItem = useMemo(() => nextStep(model)?.shopItem, [model]);
   const mode = useGame((s) => s.mode);
   if (panel !== "upgrade" || !tank || mode !== "play") return null;
+  const classic = model.progress.stage >= UPGRADES_FROM;
+  const care = automationUnlocked(model) && isCareTank(tank.type);
   const rows: { kind: UpgradeKind; icon: IconId; en: string; ja: string; owned: boolean; show: boolean }[] = [
-    { kind: "filter", icon: "sponge", en: "Filter", ja: "フィルター: みずが よごれにくく なる", owned: tank.upgrades.filter, show: true },
-    { kind: "lamp", icon: "happy", en: "Lamp", ja: "ライト: いきものが よろこぶ (クラゲは だいすき)", owned: tank.upgrades.lamp, show: true },
-    { kind: "bigger", icon: "tank", en: "Bigger tank", ja: "おおきな タンクに する", owned: false, show: tank.type === "small" }
+    { kind: "feeder", icon: "food", en: "Auto feeder", ja: "じどう えさやり: ボタンで えさが でる", owned: tank.upgrades.feeder, show: care },
+    { kind: "cleaner", icon: "sponge", en: "Auto cleaner", ja: "じどう そうじ: ボタンで ガラスが きれいに なる", owned: tank.upgrades.cleaner, show: care },
+    { kind: "filter", icon: "sponge", en: "Filter", ja: "フィルター: みずが よごれにくく なる", owned: tank.upgrades.filter, show: classic },
+    { kind: "lamp", icon: "happy", en: "Lamp", ja: "ライト: いきものが よろこぶ (クラゲは だいすき)", owned: tank.upgrades.lamp, show: classic },
+    { kind: "bigger", icon: "tank", en: "Bigger tank", ja: "おおきな タンクに する", owned: false, show: classic && tank.type === "small" }
   ];
   return (
     <div className="panel shop upgrade-panel ui" data-testid="upgrade-panel" role="dialog">

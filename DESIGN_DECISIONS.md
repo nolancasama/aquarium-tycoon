@@ -2909,3 +2909,46 @@ owner's request). Decisions taken while building, with what was rejected:
 - Rejected: counting sessions by meter activity alone (noise unlocks),
   a cooldown after silent presses (punitive), a long minimum speaking time
   (fails short answers), any external STT service.
+
+## 2026-12-11 — Manual feeding and cleaning; per-tank automation from Level 4
+
+- **Hands-on care for ordinary indoor tanks.** From Level 1, Feed opens a feed
+  session: drag the food tub over the tank opening and it tips and pours.
+  Only food poured over the opening counts, up to one budget per session
+  (`min(60, 100 − food)`). From Level 2, Clean opens a clean session: drag the
+  sponge across the glass. The English prompt is still asked first, and the
+  first session of each kind shows a drag hint hand. Penguin Coast, Shark
+  Tunnel, Dolphin Lagoon and the outdoor areas are unchanged.
+- **Dirt is a real mask, not a number painted on glass.** Each tank keeps a
+  small float grid (about 4.5 cm cells) with seeded value-noise growth weights,
+  so dirt grows in irregular patches and fades evenly. The sponge removes dirt
+  only along its path, so re-wiping a clean area gains nothing. `settle()`
+  keeps the mask's total equal to the saved `tank.clean`. Only the number is
+  saved, so the pattern is rebuilt from the tank id seed. *Rejected:* saving
+  the mask (save size and migration weight for little gain) and a uniform
+  alpha overlay (re-wiping would pay, and it looks fake).
+- **Finish from 85%, can continue to 100%.** Stop/Cancel keeps what was wiped.
+  The session reaching 99.6% finishes by itself. Rush Hour readiness reads the
+  real value, so manual progress counts.
+- **Automation: per tank, Level 4, feeder 60 / cleaner 80 coins.** The plan's
+  suggested 100/150 was rejected as too steep: visitors pay 10–15 coins and a
+  big tank costs 80. Feed and Clean still start the devices; neither runs on
+  its own. The feeder is a discreet dark hopper on the rear rim (a nub on round
+  tanks). The cleaner is a magnetic puck that wipes a boustrophedon path from a
+  hidden side dock in about 2.8 s. Filter, lamp and bigger stay at Level 8.
+- **Save migration without a version bump.** VERSION stays 3, because cached
+  older pages reject unknown versions and would discard the save. A save
+  without `progress.manualCare` is legacy: every owned indoor care tank gets a
+  free feeder and cleaner at any level, and boxed tanks become `autoCredits`
+  that grant automation when placed. The grant is idempotent. New games start
+  with `manualCare: true` and get nothing. Remodel or enlarge keeps automation.
+  *Known edge:* an older cached tab saving over a new save drops the flag and
+  re-grants on the next load. This is harmless: it only gives devices.
+- **Performance shape.** Pointer moves write to the mutable `rt.care` runtime
+  only, never to React state. Model commits are throttled to 5 per second. The
+  mask uploads to its texture only when it changes. The HUD meter and hint
+  hand are driven from rAF.
+- **Finish button pulses with a glow, not a scale**, so it never moves under a
+  finger (this was also what made automated clicks flaky).
+- **Camera:** feed sessions frame extra headroom above the tank for the tub.
+  Clean sessions look at the glass more front-on.

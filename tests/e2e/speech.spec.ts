@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { boot, click3d, hook, precondition, say, startNew, state, waitFor } from "./helpers";
+import { pourFood } from "./care";
 import { stagesTwoToFive, tutorial } from "./flows";
 
 test("the whole loop in Speak mode, every answer spoken", async ({ page }) => {
@@ -79,7 +80,9 @@ test("wrong speech never acts; the hint ladder; one utterance = one action; inte
     (window as never as { __speech: { interimOnly: boolean } }).__speech.interimOnly = true;
   });
   await say(page, "feed the fish");
-  s = await waitFor(page, (x) => x.progress.fedOnce, 5_000, "fed on an interim result");
+  await waitFor(page, (x) => x.care?.kind === "feed", 5_000, "accepted on an interim result");
+  await pourFood(page);
+  s = await waitFor(page, (x) => x.progress.fedOnce, 5_000, "fed");
   expect(s.pellets).toBeGreaterThan(0);
   expect(errors).toEqual([]);
 });
@@ -114,6 +117,7 @@ async function tutorialQuick(page: import("@playwright/test").Page) {
   await waitFor(page, (x) => x.tutorial === "feed" && x.view === "tank", 10_000, "feed step");
   await page.getByTestId("btn-feed").click();
   await say(page, "feed the fish");
+  await pourFood(page);
   await precondition(page, (x) => x.tutorial === "visitor" && x.mode === "play" && Boolean(x.waiting) && !x.line, "tutorial visitor waiting", 40_000);
   await page.getByTestId("chip-visitor").click();
   await waitFor(page, (x) => x.request?.kind === "show", 10_000, "visitor");

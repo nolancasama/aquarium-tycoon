@@ -6,6 +6,7 @@ import type { Mood } from "./logic/model";
 import type { PendingVisitorTap } from "./logic/visitorTap";
 import type { FoodId } from "./data/food";
 import { countedFish, type CountSequence } from "./logic/counting";
+import type { CareSession, GrimeEntry } from "./care/types";
 
 /**
  * Mutable per-frame state shared by the scene, the per-frame step and the
@@ -125,8 +126,12 @@ export const rt = {
   time: 0,
   fish: new Map<string, FishRt>(),
   pellets: [] as Pellet[],
-  /** Tank id -> rt.time the sponge started. */
+  /** Tank id -> rt.time the sponge (or automatic magnetic cleaner) started. */
   cleaning: new Map<string, number>(),
+  /** Tank id -> rt.time an automatic feeder dispensed. */
+  feeding: new Map<string, number>(),
+  /** Manual care (game/care/session.ts): the session in progress and each tank's glass dirt. */
+  care: { session: null as CareSession | null, grimes: new Map<string, GrimeEntry>() },
   /** Tank id -> rt.time a fish was poured in. */
   splash: new Map<string, number>(),
   visitors: [] as VisitorRt[],
@@ -250,6 +255,9 @@ export function resetRuntime() {
   rt.fish.clear();
   rt.pellets = [];
   rt.cleaning.clear();
+  rt.feeding.clear();
+  rt.care.session = null;
+  rt.care.grimes.clear();
   rt.splash.clear();
   rt.visitors = [];
   clearVisitorTapQueue();
